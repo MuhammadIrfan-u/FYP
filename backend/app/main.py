@@ -244,31 +244,34 @@ def run_foul_model(
     """Foul-model boxes for one frame, or ``None`` when there is no foul model.
 
     Kept apart from the main detections (and tagged ``source: "foul_model"``), so
-    they never reach off-pitch filtering, team clustering, passes or goals.
+    they never reach off-pitch filtering, team clustering, passes or goals. Any
+    failure (inference or parsing) gives ``[]`` so the rest of the frame goes on.
     """
     if foul_model is None:
         return None
-    confs = dict(model_config.DEFAULT_FOUL_CLASS_CONFIDENCES)
-    confs.update(foul_confidences or {})
-    min_conf = min(confs.values())
     try:
+        confs = dict(model_config.DEFAULT_FOUL_CLASS_CONFIDENCES)
+        confs.update(foul_confidences or {})
+        min_conf = min(confs.values())
         results = foul_model(
             frame, imgsz=FOUL_INFER_IMGSZ, conf=min_conf, verbose=False
         )
+        parsed = parse_detections(
+            results,
+            conf_threshold=min_conf,
+            class_confidences=confs,
+            names=foul_model.names,
+            id_prefix="foul",
+        )
+        fouls = [
+            d for d in parsed["detections"] if model_config.is_foul_class(d["class"])
+        ]
+        for d in fouls:
+            d["source"] = "foul_model"
+        return fouls
     except Exception as e:  # noqa: BLE001
-        logger.warning(f"Foul model inference failed: {e}")
+        logger.warning(f"Foul model failed (ignored): {e}")
         return []
-    parsed = parse_detections(
-        results,
-        conf_threshold=min_conf,
-        class_confidences=confs,
-        names=foul_model.names,
-        id_prefix="foul",
-    )
-    fouls = [d for d in parsed["detections"] if model_config.is_foul_class(d["class"])]
-    for d in fouls:
-        d["source"] = "foul_model"
-    return fouls
 
 
 def _min_conf(threshold: float, class_confidences: dict[str, float] | None) -> float:
@@ -461,8 +464,12 @@ async def analyze_frame(raw_request: Request):
         "inference_time_ms": elapsed_ms,
         "session_id": session_id,
         "possession": possession,
-        # Foul-model boxes, separate from the main detections (None = not run).
-        "foul_detections": foul_detections or [],
+        # Foul-model boxes that passed the foul filters (noise left out), kept
+        # separate from the main detections; foul_raw_count is before filtering.
+        "foul_detections": (
+            list(tracker.foul_detector.last_overlay) if foul_detections else []
+        ),
+        "foul_raw_count": len(foul_detections or []),
         "fouls_enabled": foul_detections is not None,
     }
 
@@ -631,7 +638,11 @@ def analyze_video(
             timeline[f"{timestamp:.2f}"] = {
                 "timestamp": timestamp,
                 "detections": parsed["detections"],
-                "foul_detections": foul_detections or [],
+                "foul_detections": (
+                    list(possession_tracker.foul_detector.last_overlay)
+                    if foul_detections
+                    else []
+                ),
                 "counts": parsed["class_counts"],
                 "possession": frame_possession,
             }

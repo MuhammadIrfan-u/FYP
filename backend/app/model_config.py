@@ -199,6 +199,21 @@ def is_foul_class(cls_name: str) -> bool:
     return cls_name.lower().strip() in FOUL_CLASSES
 
 
+def without_foul_detections(detections: list[dict]) -> list[dict]:
+    """Main-model detections with any foul-model box removed.
+
+    Isolation guard: foul boxes must never reach player tracking, team clustering,
+    carrier selection, passes, goals or pitch analytics, even if a caller mixes
+    them into the main detection list.
+    """
+    return [
+        d
+        for d in detections
+        if d.get("source") != "foul_model"
+        and not is_foul_class(str(d.get("class", "")))
+    ]
+
+
 def split_class_confidences(
     class_confidences: dict[str, float] | None,
 ) -> tuple[dict[str, float], dict[str, float]]:

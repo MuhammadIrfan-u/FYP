@@ -484,7 +484,33 @@ def concatenate_chunks_ffmpeg(
 MAX_OUTPUT_WIDTH = 1920
 TEAM_FALLBACK_BGR = {1: (235, 160, 40), 2: (40, 60, 230)}
 EVENT_PRIORITY: dict[str, int] = {"goal": 0, "foul": 1}
-"""Banner priority when one sample has several events (lower wins; others 2)."""
+"""Banner priority (lower wins; every other event is 2)."""
+
+
+def banner_rank(event: dict[str, Any] | None) -> int:
+    if not event:
+        return 99
+    return EVENT_PRIORITY.get(str(event.get("type")), 2)
+
+
+def should_replace_banner(
+    current: dict[str, Any] | None,
+    elapsed_frames: int,
+    banner_frames: int,
+    new: dict[str, Any] | None,
+) -> bool:
+    """Whether ``new`` may take over the banner slot.
+
+    An expired (or empty) slot always can. A banner that is still showing is only
+    replaced by an event of the same or higher priority, so a foul (or pass) never
+    overwrites a goal banner that is still on screen.
+    """
+    if not new:
+        return False
+    if current is None or elapsed_frames >= banner_frames:
+        return True
+    return banner_rank(new) <= banner_rank(current)
+
 
 EVENT_STYLES = EVENT_BANNER_STYLE = {
     "goal": ("GOAL!", (0, 190, 255)),
@@ -1069,6 +1095,16 @@ def run_chunked_annotation_worker(
         banner_start_frame = 0
         banner_frames = max(1, round(fps * BANNER_DURATION_SEC))
 
+        def offer_banner(event: dict[str, Any] | None, is_analytics: bool) -> None:
+            """Show ``event`` unless a higher-priority banner is still on screen."""
+            nonlocal banner_event, banner_is_analytics, banner_start_frame
+            if should_replace_banner(
+                banner_event, frame_idx - banner_start_frame, banner_frames, event
+            ):
+                banner_event = event
+                banner_is_analytics = is_analytics
+                banner_start_frame = frame_idx
+
         with JOBS_LOCK:
             if job_id in JOBS:
                 JOBS[job_id]["infer_fps"] = round(effective_infer_fps, 2)
@@ -1138,7 +1174,9 @@ def run_chunked_annotation_worker(
                         except Exception as foul_err:  # noqa: BLE001
                             logger.warning(f"Foul model exception: {foul_err}")
                             frame_foul_dets = []
-                        latest_fouls = frame_foul_dets
+                        # Only boxes that pass the foul filters are drawn (set
+                        # after tracking below); raw boxes are just counted.
+                        latest_fouls = []
                         for d in frame_foul_dets:
                             cls_name = str(d.get("class", ""))
                             chunk_foul_counts[cls_name] = (
@@ -1172,21 +1210,15 @@ def run_chunked_annotation_worker(
                             )
                             frame_goal_event = latest_state.get("goal_event")
                             frame_foul_event = latest_state.get("foul_event")
+                            if frame_foul_dets is not None:
+                                latest_fouls = list(tracker.foul_detector.last_overlay)
                             if frame_foul_event:
                                 chunk_foul_events.append(frame_foul_event)
-                            if analytics is None and latest_state.get("event"):
-                                banner_event = latest_state["event"]
-                                banner_is_analytics = False
-                                banner_start_frame = frame_idx
-                            if analytics is None and frame_foul_event:
-                                banner_event = frame_foul_event
-                                banner_is_analytics = True
-                                banner_start_frame = frame_idx
-                            if analytics is None and frame_goal_event:
-                                # Uncalibrated run: the landmark goal is the banner.
-                                banner_event = frame_goal_event
-                                banner_is_analytics = True
-                                banner_start_frame = frame_idx
+                            if analytics is None:
+                                # Uncalibrated run: goal > foul > possession change.
+                                offer_banner(frame_goal_event, True)
+                                offer_banner(frame_foul_event, True)
+                                offer_banner(latest_state.get("event"), False)
                         except Exception as track_err:  # noqa: BLE001
                             logger.warning(
                                 f"Possession tracking exception: {track_err}"
@@ -1206,15 +1238,7 @@ def run_chunked_annotation_worker(
                             evts = analytics_state.get("events") or []
                             if evts:
                                 # Goals, then fouls, take priority over other banners.
-                                evts = sorted(
-                                    evts,
-                                    key=lambda e: EVENT_PRIORITY.get(
-                                        str(e.get("type")), 2
-                                    ),
-                                )
-                                banner_event = evts[0]
-                                banner_is_analytics = True
-                                banner_start_frame = frame_idx
+                                offer_banner(min(evts, key=banner_rank), True)
                             # Carrier highlight follows the analytics carrier.
                             carrier_id = (analytics_state.get("carrier") or {}).get(
                                 "track_id"
@@ -1259,13 +1283,9 @@ def run_chunked_annotation_worker(
                                             "team_1": analytics.score[1],
                                             "team_2": analytics.score[2],
                                         }
-                                    banner_event = applied
-                                    banner_is_analytics = True
-                                    banner_start_frame = frame_idx
+                                    offer_banner(applied, True)
                             else:
-                                banner_event = roi_goal_event
-                                banner_is_analytics = True
-                                banner_start_frame = frame_idx
+                                offer_banner(roi_goal_event, True)
                     except Exception as roi_err:  # noqa: BLE001
                         logger.warning(f"Goal ROI step exception: {roi_err}")
 

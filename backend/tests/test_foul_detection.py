@@ -122,7 +122,7 @@ def test_foul_model_file_loads():
 
 def test_single_frame_flicker_is_rejected():
     det = FoulDetector()
-    events = run(det, [foul_frame(), [], [], [], foul_frame(dx=30.0), [], [], [], []])
+    events = run(det, [foul_frame(), [], [], [], foul_frame(), [], [], [], []])
     assert events == []
     assert det.flicker_rejections == 2
     assert det.summary()["total_fouls"] == 0
@@ -195,7 +195,8 @@ def test_team_inferred_from_victim_and_goalkeeper_uses_nearest_kit():
 
 def test_unmatched_players_give_an_unattributed_foul():
     det = FoulDetector()
-    e = run(det, [foul_frame(), foul_frame()], players=[])[0]
+    # A bare foul box over two players, no fouler/victim box: nobody to credit.
+    e = run(det, [[fdet("foul", FOUL_BOX, 0.6)]] * 2)[0]
     assert e["team"] is None and e["fouling_player"] is None
     assert e["description"] == "Foul"
     s = det.summary()
@@ -331,7 +332,7 @@ def mock_foul_model(monkeypatch):
     model.return_value = [
         MockYOLOResult(
             [
-                MockBox(0, 0.80, [0.32, 0.45, 0.45, 0.75]),
+                MockBox(0, 0.80, [0.32, 0.45, 0.45, 0.6]),
                 MockBox(1, 0.70, [0.2, 0.3, 0.15, 0.4]),
                 MockBox(2, 0.65, [0.4, 0.6, 0.2, 0.5]),
                 MockBox(0, 0.10, [0.9, 0.9, 0.05, 0.05]),  # below 0.35: dropped
@@ -499,3 +500,337 @@ def test_worker_reports_fouls_in_chunks_and_match_stats(tmp_path, sample_video_p
     assert [e["type"] for e in first["match_events"]].count("foul") == 1
     events = json.loads((tmp_path / "events.json").read_text())
     assert [e["type"] for e in events].count("foul") == 1
+
+
+# ---------------------------------------------------------------------------
+# Precision filters
+# ---------------------------------------------------------------------------
+
+
+def bare(box=FOUL_BOX, conf=0.4):
+    return [fdet("foul", box, conf)]
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        (5.0, 5.0, 75.0, 40.0),  # too wide
+        (30.0, 5.0, 30.0, 80.0),  # too tall
+        (10.0, 10.0, 68.0, 68.0),  # 4624 > 4500: covers too much of the frame
+    ],
+)
+def test_oversized_close_up_box_is_rejected(box):
+    det = FoulDetector()
+    # Close-up / replay: big boxes everywhere, even "matching" players.
+    players = [player(7, 1, (20, 20, 20, 50)), player(12, 2, (40, 20, 20, 50))]
+    frame = [fdet("foul", box, 0.9)]
+    assert run(det, [frame] * 6, players=players) == []
+    s = det.summary()
+    assert s["rejections"]["oversized_boxes"] == 6 and s["total_fouls"] == 0
+    assert det.last_overlay == []
+
+
+def test_large_but_not_oversized_box_is_kept():
+    det = FoulDetector()
+    players = [player(7, 1, (20, 20, 10, 30)), player(12, 2, (40, 20, 10, 30))]
+    assert (
+        len(run(det, [[fdet("foul", (15, 15, 60, 60), 0.6)]] * 2, players=players)) == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("players", "confirmed"),
+    [
+        ([], False),  # empty grass / crowd
+        ([player(7, 1, FOULER_BOX)], False),  # lone runner
+        ([player(7, 1, FOULER_BOX), player(3, 1, (90.0, 40.0, 6.0, 20.0))], False),
+        ([player(7, 1, FOULER_BOX), player(12, 2, VICTIM_BOX)], True),
+    ],
+)
+def test_foul_box_needs_two_overlapping_players(players, confirmed):
+    det = FoulDetector()
+    events = run(det, [bare()] * 3, players=players)
+    assert bool(events) is confirmed
+    if not confirmed:
+        assert det.summary()["rejections"]["too_few_players"] == 3
+        assert det.last_overlay == []
+    else:
+        assert det.last_overlay and det.last_overlay[0]["class"] == "foul"
+
+
+def test_padding_counts_a_player_just_outside_the_box():
+    det = FoulDetector()
+    box = (40.0, 40.0, 10.0, 20.0)
+    # Second player 1% right of the box: inside the 15% padding (1.5%).
+    players = [
+        player(7, 1, (41.0, 40.0, 6.0, 20.0)),
+        player(12, 2, (51.0, 40.0, 6.0, 20.0)),
+    ]
+    assert det.overlapping_players(box, players) == 2
+    assert det.overlapping_players(box, players[:1]) == 1
+
+
+def test_two_matched_players_pass_without_overlap():
+    det = FoulDetector(min_overlapping_players=5)
+    # The overlap rule cannot pass, but fouler and victim matched two players.
+    assert len(run(det, [foul_frame(), foul_frame()])) == 1
+
+
+def test_same_team_fouler_and_victim_is_rejected():
+    det = FoulDetector()
+    teammates = [player(7, 1, FOULER_BOX), player(12, 1, VICTIM_BOX)]
+    assert run(det, [foul_frame()] * 2, players=teammates) == []
+    assert det.summary()["rejections"]["same_team"] >= 1
+    assert det.summary()["total_fouls"] == 0
+
+
+def test_opposite_and_partly_unknown_teams_are_kept():
+    det = FoulDetector()
+    e = run(det, [foul_frame()] * 2)[0]
+    assert (e["team"], e["victim_team"]) == (1, 2)
+
+    det = FoulDetector()
+    unknown = [player(7, 1, FOULER_BOX), player(12, None, VICTIM_BOX)]
+    e = run(det, [foul_frame()] * 2, players=unknown)[0]
+    assert e["team"] == 1 and e["victim_team"] == 2  # inferred, not rejected
+
+    det = FoulDetector()
+    none = [player(7, None, FOULER_BOX), player(12, None, VICTIM_BOX)]
+    e = run(det, [foul_frame()] * 2, players=none)[0]
+    assert e["team"] is None and e["fouling_player"] == 7
+
+
+def test_opponent_preferred_over_teammate_as_victim():
+    det = FoulDetector()
+    mate_box = (45.0, 41.0, 6.0, 20.0)
+    opp_box = (47.0, 41.0, 6.0, 20.0)
+    players = [player(7, 1, FOULER_BOX), player(5, 1, mate_box), player(12, 2, opp_box)]
+    # Victim votes split 1-1 between a teammate and an opponent.
+    frames = [
+        [fdet("foul", FOUL_BOX), fdet("fouling_player", FOULER_BOX), fdet("victim", b)]
+        for b in (mate_box, opp_box)
+    ]
+    e = run(det, frames, players=players)
+    assert e and e[0]["team"] == 1 and e[0]["victim_team"] == 2
+
+
+def test_bare_low_confidence_needs_three_samples():
+    det = FoulDetector()
+    assert run(det, [bare(), bare(), [], [], []]) == []  # 2-sample flicker
+    assert det.flicker_rejections == 1
+    det = FoulDetector()
+    events = run(det, [bare(), bare(), bare()])
+    assert len(events) == 1 and events[0]["samples"] == 3
+    assert events[0]["corroborated"] is False
+
+
+def test_bare_confident_or_corroborated_needs_two_samples():
+    det = FoulDetector()
+    assert len(run(det, [bare(conf=0.6)] * 2)) == 1
+    det = FoulDetector()
+    events = run(det, [foul_frame(conf=0.4)] * 2)
+    assert len(events) == 1 and events[0]["corroborated"] is True
+
+
+def run_ball(det, frames, ball_pos, dt=0.2):
+    out = []
+    for i, f in enumerate(frames):
+        e = det.update(f, PLAYERS, timestamp=i * dt, frame_index=i, ball_pos=ball_pos)
+        if e:
+            out.append(e)
+    return out
+
+
+def test_far_from_ball_needs_higher_confidence():
+    far, near = (95.0, 95.0), (46.0, 52.0)
+    det = FoulDetector()
+    assert run_ball(det, [foul_frame(conf=0.45)] * 3 + [[]] * 4, far) == []
+    assert det.summary()["rejections"]["far_from_ball"] == 1
+    det = FoulDetector()
+    assert len(run_ball(det, [foul_frame(conf=0.45)] * 2, near)) == 1
+    det = FoulDetector()
+    assert len(run_ball(det, [foul_frame(conf=0.7)] * 2, far)) == 1
+    det = FoulDetector()  # no ball known: no ball rule
+    assert len(run_ball(det, [foul_frame(conf=0.45)] * 2, None)) == 1
+
+
+def test_stale_ball_position_is_ignored():
+    det = FoulDetector()
+    det.update([], PLAYERS, timestamp=0.0, ball_pos=(95.0, 95.0))
+    events = run(det, [foul_frame(conf=0.45)] * 2, t0=3.0)
+    assert len(events) == 1
+
+
+def test_summary_reports_rejections():
+    s = FoulDetector().summary()
+    assert s["rejections"] == {
+        "flicker": 0,
+        "oversized_boxes": 0,
+        "too_few_players": 0,
+        "same_team": 0,
+        "far_from_ball": 0,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Isolation from goals, possession, passes and pitch analytics
+# ---------------------------------------------------------------------------
+
+
+def _isolation_run(with_fouls):
+    from tests.test_goal_detection import IN_NET, MOUTH, approach
+    from tests.test_team_possession import POS_B, POS_D
+
+    tracker = TeamPossessionTracker(goal_mouths=[MOUTH])
+    analytics = MatchAnalytics(_mapper())
+    carriers = [POS_A] * 4 + [POS_B] * 4 + [POS_C] * 4 + [POS_D] * 4 + [None] * 10
+    balls = [[]] * 16 + approach() + [IN_NET] * 6
+    # Noisy, continuous foul-model output: a valid-looking foul over B/C, a
+    # close-up box, a lone-player box, and boxes far away.
+    noisy = [
+        fdet("foul", (29.0, 9.0, 33.0, 26.0), 0.7),
+        fdet("fouling_player", POS_B, 0.6),
+        fdet("victim", POS_C, 0.6),
+        fdet("foul", (0.0, 0.0, 95.0, 95.0), 0.9),
+        fdet("foul", (75.0, 12.0, 6.0, 22.0), 0.8),
+        fdet("victim", (80.0, 50.0, 5.0, 10.0), 0.5),
+    ]
+    states, a_states = [], []
+    for i, (carrier, ball_dets) in enumerate(zip(carriers, balls, strict=True)):
+        frame, dets = four_player_frame(carrier_pos=carrier)
+        dets += [dict(b) for b in ball_dets]
+        fouls = [dict(f) for f in noisy] if with_fouls else None
+        t = round(i * 0.1, 3)
+        st = tracker.process_frame(frame, dets, timestamp=t, foul_detections=fouls)
+        states.append(st)
+        a_states.append(
+            analytics.process(
+                dets,
+                t,
+                i,
+                IMG_W,
+                IMG_H,
+                goal_event=st["goal_event"],
+                foul_event=st["foul_event"],
+            )
+        )
+    return tracker, analytics, states, a_states
+
+
+def _strip_ids(events):
+    return [
+        {k: v for k, v in e.items() if k not in ("id", "event_id")}
+        for e in events
+        if e.get("type") != "foul"
+    ]
+
+
+def test_noisy_fouls_never_change_goals_possession_passes_or_analytics():
+    t_clean, a_clean, s_clean, as_clean = _isolation_run(with_fouls=False)
+    t_noisy, a_noisy, s_noisy, as_noisy = _isolation_run(with_fouls=True)
+
+    # The noisy run did produce fouls, otherwise the test proves nothing.
+    assert t_noisy.get_summary()["fouls"]["total_fouls"] >= 1
+    assert t_clean.get_summary()["goals"]["total_goals"] == 1
+
+    keys = (
+        "goal_event",
+        "score",
+        "possession_percent",
+        "total_passes",
+        "total_losses",
+        "status",
+        "carrier",
+        "curr_team",
+        "event",
+    )
+    for a, b in zip(s_clean, s_noisy, strict=True):
+        assert {k: a[k] for k in keys} == {k: b[k] for k in keys}
+    assert len(t_clean.tracks) == len(t_noisy.tracks) == 4
+    assert t_clean.get_summary()["goals"] == t_noisy.get_summary()["goals"]
+
+    a_keys = ("score", "ball_in_play", "carrier", "possession_team")
+    for a, b in zip(as_clean, as_noisy, strict=True):
+        assert {k: a.get(k) for k in a_keys} == {k: b.get(k) for k in a_keys}
+        assert _strip_ids(a["events"]) == _strip_ids(b["events"])
+    sa, sb = a_clean.summary(), a_noisy.summary()
+    assert sa["score"] == sb["score"]
+    for team in ("team_1", "team_2"):
+        clean = {k: v for k, v in sa["teams"][team].items() if k != "fouls"}
+        noisy = {k: v for k, v in sb["teams"][team].items() if k != "fouls"}
+        assert clean == noisy
+
+
+def test_foul_boxes_mixed_into_main_detections_are_ignored():
+    tracker = TeamPossessionTracker()
+    frame, dets = four_player_frame()
+    mixed = dets + [
+        fdet("foul", (40.0, 40.0, 10.0, 20.0)),
+        {**fdet("player", (60.0, 60.0, 6.0, 20.0)), "source": "foul_model"},
+    ]
+    tracker.process_frame(frame, mixed, timestamp=0.0)
+    assert len(tracker.tracks) == 4
+    assert model_config.without_foul_detections(mixed) == dets
+
+
+def test_foul_detector_failure_does_not_break_the_frame(monkeypatch):
+    tracker = TeamPossessionTracker()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("bad foul boxes")
+
+    monkeypatch.setattr(tracker.foul_detector, "update", boom)
+    frame, dets = four_player_frame(carrier_pos=POS_A)
+    state = tracker.process_frame(frame, dets, timestamp=0.0, foul_detections=[{}])
+    assert state["foul_event"] is None
+    assert state["carrier"] is not None and "score" in state
+
+
+def test_match_analytics_ignores_a_broken_foul_event(tmp_path):
+    a = MatchAnalytics(_mapper(), log_dir=tmp_path)
+    state = a.process(
+        _frame((30.5, 30)),
+        0.0,
+        0,
+        IMG_W,
+        IMG_H,
+        foul_event={"team": 1, "fouling_player": "x"},
+    )
+    a.close()
+    assert state["ball_in_play"] is True
+    assert not [e for e in state["events"] if e["type"] == "foul"]
+
+
+def test_run_foul_model_errors_return_no_boxes(monkeypatch):
+    import numpy as np
+
+    broken = MagicMock(side_effect=RuntimeError("CUDA error"))
+    broken.names = FOUL_NAMES
+    monkeypatch.setattr(main, "foul_model", broken)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    assert main.run_foul_model(frame) == []
+    # Garbage results fail in parsing: still no exception.
+    garbage = MagicMock(return_value=[object()])
+    garbage.names = FOUL_NAMES
+    monkeypatch.setattr(main, "foul_model", garbage)
+    assert main.run_foul_model(frame) == []
+
+
+# ---------------------------------------------------------------------------
+# Video banners
+# ---------------------------------------------------------------------------
+
+
+def test_goal_banner_is_never_replaced_by_a_foul_while_showing():
+    from app.services.video_annotator import should_replace_banner
+
+    goal, foul, pas = {"type": "goal"}, {"type": "foul"}, {"type": "pass"}
+    assert should_replace_banner(goal, 5, 60, foul) is False
+    assert should_replace_banner(goal, 5, 60, pas) is False
+    assert should_replace_banner(goal, 5, 60, {"type": "goal", "id": 2}) is True
+    assert should_replace_banner(goal, 60, 60, foul) is True  # goal banner expired
+    assert should_replace_banner(foul, 5, 60, goal) is True
+    assert should_replace_banner(foul, 5, 60, pas) is False
+    assert should_replace_banner(pas, 5, 60, foul) is True
+    assert should_replace_banner(None, 0, 60, pas) is True
+    assert should_replace_banner(goal, 5, 60, None) is False

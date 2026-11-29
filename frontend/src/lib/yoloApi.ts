@@ -88,8 +88,13 @@ export interface YOLOFrameAnalysisResult {
   inference_time_ms: number;
   session_id?: string | null;
   possession?: PossessionState;
-  /** Foul-model boxes (foul / fouling_player / victim), separate from `detections`. */
+  /**
+   * Foul-model boxes (foul / fouling_player / victim) that passed the foul filters
+   * (size, two players), separate from `detections`. Noise boxes are left out.
+   */
   foul_detections?: YOLODetectionItem[];
+  /** Foul-model boxes before filtering. */
+  foul_raw_count?: number;
   /** False when the foul model is missing or detect_fouls was off. */
   fouls_enabled?: boolean;
 }

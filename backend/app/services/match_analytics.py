@@ -38,6 +38,7 @@ Logic
 from __future__ import annotations
 
 import csv
+import logging
 import math
 from collections import defaultdict
 from pathlib import Path
@@ -51,6 +52,8 @@ from app.services.pitch_homography import GOAL_HALF_WIDTH, PitchMapper
 PLAYER_CLASSES = model_config.PLAYER_CLASSES
 BALL_CLASS = model_config.BALL_CLASS
 TEAM_IDS = (1, 2)
+
+logger = logging.getLogger(__name__)
 
 OFF_PITCH_MARGIN_M = 3.0
 BALL_MAX_SPEED_MS = 40.0
@@ -270,6 +273,8 @@ class MatchAnalytics:
         detector (``state["goal_event"]`` from ``TeamPossessionTracker``), if any.
         ``foul_event`` is the foul confirmed on this sample (``state["foul_event"]``).
         """
+        # Isolation guard: foul-model boxes are never players or balls here.
+        detections = model_config.without_foul_detections(detections)
         t = float(timestamp)
         dt = 0.0 if self.last_t is None else max(0.0, min(t - self.last_t, 2.0))
         self.last_t = t
@@ -332,7 +337,12 @@ class MatchAnalytics:
                 new_events.append(out_event)
 
         if foul_event:
-            new_events.append(self._apply_foul(foul_event, t, players, ball_xy))
+            # A foul is only logged and counted: it never pauses play, moves
+            # possession or touches the score, and a failure here is ignored.
+            try:
+                new_events.append(self._apply_foul(foul_event, t, players, ball_xy))
+            except Exception as err:  # noqa: BLE001
+                logger.warning(f"Foul analytics failed (ignored): {err}")
 
         # ---- carrier -----------------------------------------------------
         cand = self._pick_candidate(players, ball_xy)

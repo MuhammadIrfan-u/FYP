@@ -21,6 +21,7 @@ Detections use the API format produced by ``main.parse_detections``: ``x``, ``y`
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -39,6 +40,8 @@ from app.services.goal_landmarks import GoalMouth
 PLAYER_CLASSES = model_config.PLAYER_CLASSES
 CARRIER_CLASS = model_config.CARRIER_CLASS
 BALL_CLASS = model_config.BALL_CLASS
+
+logger = logging.getLogger(__name__)
 
 CARRIER_REACH_HEIGHTS = 0.9
 """How close the ball must be to a player's feet, in player heights, to count
@@ -798,6 +801,8 @@ class TeamPossessionTracker:
         the foul model did not run). They are kept apart from ``detections`` and
         only used to confirm and attribute fouls, after players are tracked.
         """
+        # Isolation guard: foul-model boxes never enter tracking, goals or passes.
+        detections = model_config.without_foul_detections(detections)
         with self._lock:
             self.frame_index += 1
             self.last_used_at = time.time()
@@ -921,11 +926,8 @@ class TeamPossessionTracker:
                 carrier=carrier,
                 frame_bgr=frame_bgr,
             )
-            foul_event = self.foul_detector.update(
-                foul_detections,
-                players,
-                timestamp=timestamp,
-                frame_index=self.frame_index,
+            foul_event = self._update_fouls(
+                foul_detections, players, detections, timestamp
             )
 
             return {
@@ -956,6 +958,39 @@ class TeamPossessionTracker:
                 "fouls": self.foul_detector.counts(),
                 "fouls_enabled": self.foul_detector.enabled,
             }
+
+    def _update_fouls(
+        self,
+        foul_detections: list[dict[str, Any]] | None,
+        players: list[dict[str, Any]],
+        detections: list[dict[str, Any]],
+        timestamp: float | None,
+    ) -> dict[str, Any] | None:
+        """Foul confirmation; runs after goals and never lets an error escape."""
+        if foul_detections is None:
+            self.foul_detector.update(None, players)
+            return None
+        try:
+            balls = [
+                d
+                for d in detections
+                if str(d.get("class", "")).lower().strip() == BALL_CLASS
+            ]
+            ball = max(
+                balls, key=lambda b: float(b.get("confidence", 0.0)), default=None
+            )
+            ball_pos = self._center(ball) if ball is not None else None
+            return self.foul_detector.update(
+                foul_detections,
+                players,
+                timestamp=timestamp,
+                frame_index=self.frame_index,
+                ball_pos=ball_pos,
+            )
+        except Exception as err:  # noqa: BLE001
+            logger.warning(f"Foul detection failed (ignored): {err}")
+            self.foul_detector.last_overlay = []
+            return None
 
     def process_goal_roi_frame(
         self,
