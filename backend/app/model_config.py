@@ -158,3 +158,64 @@ def is_player(cls_name: str) -> bool:
 
 def is_official(cls_name: str) -> bool:
     return cls_name.lower().strip() in OFFICIAL_CLASSES
+
+
+# --- foul detection model ----------------------------------------------------
+# A second, separate YOLOv8n detector (``fouldetection.pt``, trained 5 epochs at
+# 640) that runs alongside the main model. Its classes are kept apart from the
+# main model's on purpose: they are never players, officials, balls or goals, so
+# foul boxes can never reach team clustering, possession, passes or goals.
+
+FOUL_CLASS = "foul"
+FOULING_PLAYER_CLASS = "fouling_player"
+VICTIM_CLASS = "victim"
+
+FOUL_CLASSES: tuple[str, ...] = (FOUL_CLASS, FOULING_PLAYER_CLASS, VICTIM_CLASS)
+"""Classes of the foul model (ids 0, 1, 2)."""
+
+DEFAULT_FOUL_MODEL_FILENAME = "fouldetection.pt"
+FOUL_MODEL_FILENAME: str = (
+    Path(os.environ.get("YOLO_FOUL_MODEL_FILENAME", "").strip()).name
+    or DEFAULT_FOUL_MODEL_FILENAME
+)
+"""Foul model file in ``backend/assets`` (override with ``YOLO_FOUL_MODEL_FILENAME``)."""
+
+FOUL_INFER_IMGSZ = 640
+"""The foul model's training size."""
+
+DEFAULT_FOUL_CLASS_CONFIDENCES: dict[str, float] = {
+    FOUL_CLASS: 0.35,
+    FOULING_PLAYER_CLASS: 0.30,
+    VICTIM_CLASS: 0.30,
+}
+
+FOUL_FALLBACK_CLASS_NAMES: dict[int, str] = dict(enumerate(FOUL_CLASSES))
+
+if set(FOUL_CLASSES) & set(PLAYER_CLASSES + OFFICIAL_CLASSES):
+    raise RuntimeError("foul classes must stay out of the player and official classes")
+
+
+def is_foul_class(cls_name: str) -> bool:
+    return cls_name.lower().strip() in FOUL_CLASSES
+
+
+def split_class_confidences(
+    class_confidences: dict[str, float] | None,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Split one class -> confidence map into (main model, foul model) parts.
+
+    The foul part always holds all three foul classes (defaults filled in), so the
+    frontend may send one combined map for both models.
+    """
+    main: dict[str, float] = {}
+    foul = dict(DEFAULT_FOUL_CLASS_CONFIDENCES)
+    for k, v in (class_confidences or {}).items():
+        try:
+            value = float(v)
+        except (TypeError, ValueError):
+            continue
+        if is_foul_class(str(k)):
+            foul[str(k).lower().strip()] = value
+        else:
+            main[k] = value
+    return main, foul

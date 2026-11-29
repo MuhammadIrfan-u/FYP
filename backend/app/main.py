@@ -68,6 +68,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = BASE_DIR / "assets"
 MODEL_PATH = ASSETS_DIR / model_config.ACTIVE_MODEL_FILENAME
 INFER_IMGSZ = model_config.INFER_IMGSZ
+FOUL_MODEL_PATH = ASSETS_DIR / model_config.FOUL_MODEL_FILENAME
+FOUL_INFER_IMGSZ = model_config.FOUL_INFER_IMGSZ
 UPLOADS_DIR = BASE_DIR / "uploads"
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 SYNC_DIR = UPLOADS_DIR / "sync_sessions"
@@ -113,6 +115,22 @@ except Exception as e:  # noqa: BLE001
     MODEL_LOADED = False
     MODEL_CLASSES = dict(model_config.FALLBACK_CLASS_NAMES)
 
+# Foul model (fouldetection.pt): a second detector run alongside the main one.
+# Optional - without the file the app works as before, just with no fouls.
+print(f"Loading foul model from: {FOUL_MODEL_PATH} (imgsz {FOUL_INFER_IMGSZ})")
+try:
+    if not FOUL_MODEL_PATH.exists():
+        raise FileNotFoundError(f"Foul model file not found at {FOUL_MODEL_PATH}")
+    foul_model = YOLO(str(FOUL_MODEL_PATH), task="detect")
+    FOUL_MODEL_LOADED = True
+    FOUL_MODEL_CLASSES = foul_model.names
+    print(f"Foul model loaded! Classes: {FOUL_MODEL_CLASSES}")
+except Exception as e:  # noqa: BLE001
+    print(f"Foul detection disabled: {e}")
+    foul_model = None
+    FOUL_MODEL_LOADED = False
+    FOUL_MODEL_CLASSES = dict(model_config.FOUL_FALLBACK_CLASS_NAMES)
+
 
 class FrameAnalysisRequest(BaseModel):
     image: str  # Base64 data URL or raw base64
@@ -121,6 +139,7 @@ class FrameAnalysisRequest(BaseModel):
     session_id: str | None = None
     timestamp: float | None = None
     reset_session: bool | None = False
+    detect_fouls: bool | None = True
 
 
 class PossessionResetRequest(BaseModel):
@@ -148,7 +167,16 @@ def parse_detections(
     results,
     conf_threshold: float = 0.25,
     class_confidences: dict[str, float] | None = None,
+    names: dict[int, str] | None = None,
+    id_prefix: str = "det",
 ) -> dict[str, Any]:
+    """YOLO results -> percent-coordinate detections and per-class counts.
+
+    ``names`` are the class names of the model that produced ``results`` (the
+    main model's by default; the foul model passes its own).
+    """
+    if names is None:
+        names = model.names if model else {}
     detections = []
     class_counts = model_config.empty_class_counts()
 
@@ -163,9 +191,7 @@ def parse_detections(
     for idx, box in enumerate(boxes):
         conf = float(box.conf[0])
         cls_id = int(box.cls[0])
-        cls_name = (
-            model.names.get(cls_id, f"class_{cls_id}") if model else f"class_{cls_id}"
-        )
+        cls_name = names.get(cls_id, f"class_{cls_id}")
 
         # Apply per-class confidence threshold (e.g. football goal 35%), discarding below threshold
         effective_threshold = conf_threshold
@@ -198,7 +224,7 @@ def parse_detections(
 
         detections.append(
             {
-                "id": f"det-{idx}-{int(time.time() * 1000) % 100000}",
+                "id": f"{id_prefix}-{idx}-{int(time.time() * 1000) % 100000}",
                 "class": cls_name,
                 "label": cls_name.capitalize(),
                 "confidence": round(conf, 3),
@@ -210,6 +236,46 @@ def parse_detections(
         )
 
     return {"detections": detections, "class_counts": class_counts}
+
+
+def run_foul_model(
+    frame: np.ndarray, foul_confidences: dict[str, float] | None = None
+) -> list[dict[str, Any]] | None:
+    """Foul-model boxes for one frame, or ``None`` when there is no foul model.
+
+    Kept apart from the main detections (and tagged ``source: "foul_model"``), so
+    they never reach off-pitch filtering, team clustering, passes or goals.
+    """
+    if foul_model is None:
+        return None
+    confs = dict(model_config.DEFAULT_FOUL_CLASS_CONFIDENCES)
+    confs.update(foul_confidences or {})
+    min_conf = min(confs.values())
+    try:
+        results = foul_model(
+            frame, imgsz=FOUL_INFER_IMGSZ, conf=min_conf, verbose=False
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Foul model inference failed: {e}")
+        return []
+    parsed = parse_detections(
+        results,
+        conf_threshold=min_conf,
+        class_confidences=confs,
+        names=foul_model.names,
+        id_prefix="foul",
+    )
+    fouls = [d for d in parsed["detections"] if model_config.is_foul_class(d["class"])]
+    for d in fouls:
+        d["source"] = "foul_model"
+    return fouls
+
+
+def _min_conf(threshold: float, class_confidences: dict[str, float] | None) -> float:
+    try:
+        return min([threshold, *[float(v) for v in (class_confidences or {}).values()]])
+    except (ValueError, TypeError):
+        return threshold
 
 
 @app.get("/")
@@ -231,6 +297,10 @@ def get_model_info():
         else "pytorch",
         "classes": MODEL_CLASSES,
         "default_confidence": 0.25,
+        "foul_model_loaded": FOUL_MODEL_LOADED,
+        "foul_model_filename": FOUL_MODEL_PATH.name,
+        "foul_classes": FOUL_MODEL_CLASSES,
+        "foul_default_confidences": model_config.DEFAULT_FOUL_CLASS_CONFIDENCES,
     }
 
 
@@ -252,6 +322,7 @@ async def analyze_frame(raw_request: Request):
     frame_timestamp: float | None = None
     reset_session = False
     frame_video: str | None = None  # whose goal landmarks to use
+    detect_fouls = True
 
     content_type = raw_request.headers.get("content-type", "").lower()
 
@@ -267,6 +338,8 @@ async def analyze_frame(raw_request: Request):
             frame_timestamp = _parse_optional_float(body.get("timestamp"))
             reset_session = _parse_bool(body.get("reset_session"))
             frame_video = body.get("video_filename") or None
+            if body.get("detect_fouls") is not None:
+                detect_fouls = _parse_bool(body.get("detect_fouls"))
 
             if "," in b64_data:
                 b64_data = b64_data.split(",", 1)[1]
@@ -289,6 +362,8 @@ async def analyze_frame(raw_request: Request):
             frame_timestamp = _parse_optional_float(form.get("timestamp"))
             reset_session = _parse_bool(form.get("reset_session"))
             frame_video = form.get("video_filename") or None
+            if form.get("detect_fouls") is not None:
+                detect_fouls = _parse_bool(form.get("detect_fouls"))
             cls_conf_field = form.get("class_confidences")
             if cls_conf_field:
                 try:
@@ -322,6 +397,8 @@ async def analyze_frame(raw_request: Request):
             frame_timestamp = _parse_optional_float(body.get("timestamp"))
             reset_session = _parse_bool(body.get("reset_session"))
             frame_video = body.get("video_filename") or None
+            if body.get("detect_fouls") is not None:
+                detect_fouls = _parse_bool(body.get("detect_fouls"))
 
             if "," in b64_data:
                 b64_data = b64_data.split(",", 1)[1]
@@ -338,15 +415,12 @@ async def analyze_frame(raw_request: Request):
             status_code=400, detail="Invalid or empty image decoded from frame."
         )
 
+    # One confidence map may hold both models' classes; split it per model.
+    class_confidences, foul_confidences = model_config.split_class_confidences(
+        class_confidences if isinstance(class_confidences, dict) else None
+    )
     # Compute minimal detection threshold to avoid pre-filtering classes with lower thresholds
-    min_conf = confidence_threshold
-    if class_confidences and isinstance(class_confidences, dict):
-        try:
-            min_conf = min(
-                confidence_threshold, *[float(v) for v in class_confidences.values()]
-            )
-        except (ValueError, TypeError):
-            min_conf = confidence_threshold
+    min_conf = _min_conf(confidence_threshold, class_confidences)
 
     # Run YOLO inference with optimized input resolution (imgsz=INFER_IMGSZ for realtime speed)
     results = model(img_bgr, imgsz=INFER_IMGSZ, conf=min_conf, verbose=False)
@@ -354,6 +428,9 @@ async def analyze_frame(raw_request: Request):
         results,
         conf_threshold=confidence_threshold,
         class_confidences=class_confidences,
+    )
+    foul_detections = (
+        run_foul_model(img_bgr, foul_confidences) if detect_fouls else None
     )
 
     # Team clustering + possession. Without a session_id, a throwaway tracker still
@@ -369,7 +446,10 @@ async def analyze_frame(raw_request: Request):
             source_video=Path(str(frame_video)).name,
         )
     possession = tracker.process_frame(
-        img_bgr, parsed["detections"], timestamp=frame_timestamp
+        img_bgr,
+        parsed["detections"],
+        timestamp=frame_timestamp,
+        foul_detections=foul_detections,
     )
     elapsed_ms = round((time.time() - start_time) * 1000, 1)
 
@@ -381,6 +461,9 @@ async def analyze_frame(raw_request: Request):
         "inference_time_ms": elapsed_ms,
         "session_id": session_id,
         "possession": possession,
+        # Foul-model boxes, separate from the main detections (None = not run).
+        "foul_detections": foul_detections or [],
+        "fouls_enabled": foul_detections is not None,
     }
 
 
@@ -452,6 +535,7 @@ def analyze_video(
     sample_fps: float = Form(10.0),
     confidence_threshold: float = Form(0.25),
     class_confidences: str | None = Form(None),
+    detect_fouls: bool = Form(True),
 ):
     """Analyze a football video by sampling frames (default 10 fps) with per-class thresholds.
 
@@ -471,6 +555,10 @@ def analyze_video(
             )
         except (json.JSONDecodeError, ValueError, TypeError):
             parsed_class_confidences = None
+    parsed_class_confidences, foul_confidences = model_config.split_class_confidences(
+        parsed_class_confidences if isinstance(parsed_class_confidences, dict) else None
+    )
+    detect_fouls = bool(detect_fouls) and foul_model is not None
 
     # Determine video file path
     video_path = None
@@ -513,15 +601,7 @@ def analyze_video(
     frames_analyzed = 0
     curr_frame_idx = 0
 
-    min_conf = confidence_threshold
-    if parsed_class_confidences and isinstance(parsed_class_confidences, dict):
-        try:
-            min_conf = min(
-                confidence_threshold,
-                *[float(v) for v in parsed_class_confidences.values()],
-            )
-        except (ValueError, TypeError):
-            min_conf = confidence_threshold
+    min_conf = _min_conf(confidence_threshold, parsed_class_confidences)
 
     while True:
         ret, frame = cap.read()
@@ -537,13 +617,21 @@ def analyze_video(
                 class_confidences=parsed_class_confidences,
             )
 
+            foul_detections = (
+                run_foul_model(frame, foul_confidences) if detect_fouls else None
+            )
+
             frame_possession = possession_tracker.process_frame(
-                frame, parsed["detections"], timestamp=timestamp
+                frame,
+                parsed["detections"],
+                timestamp=timestamp,
+                foul_detections=foul_detections,
             )
 
             timeline[f"{timestamp:.2f}"] = {
                 "timestamp": timestamp,
                 "detections": parsed["detections"],
+                "foul_detections": foul_detections or [],
                 "counts": parsed["class_counts"],
                 "possession": frame_possession,
             }
@@ -577,6 +665,7 @@ def analyze_video(
         "sample_fps": sample_fps,
         "frame_step": step_frames,
         "possession_summary": possession_tracker.get_summary(),
+        "fouls_enabled": detect_fouls,
     }
 
 
@@ -834,6 +923,7 @@ def start_background_annotation(
     require_calibration: bool = Form(False),
     max_duration: float | None = Form(None),
     passes_only: bool = Form(False),
+    detect_fouls: bool = Form(True),
 ):
     """
     Launches a background video inference and annotation job that segments big videos
@@ -856,6 +946,11 @@ def start_background_annotation(
                 parsed_class_confidences.update(custom_confs)
         except (json.JSONDecodeError, ValueError, TypeError) as e:
             logger.warning(f"Could not parse class_confidences: {e}")
+    parsed_class_confidences, foul_confidences = model_config.split_class_confidences(
+        parsed_class_confidences
+    )
+    # Fouls need the foul model and team tracking (which passes_only skips).
+    run_fouls = bool(detect_fouls) and not passes_only and foul_model is not None
 
     # 2. Resolve source video file path prioritizing uploaded videos
     target_video_path: Path | None = None
@@ -1008,6 +1103,12 @@ def start_background_annotation(
         max_duration_sec=max_duration,
         passes_only=passes_only,
         goal_mouths=goal_mouths,
+        foul_detect_fn=(
+            (lambda frame: run_foul_model(frame, foul_confidences))
+            if run_fouls
+            else None
+        ),
+        foul_class_confidences=foul_confidences if run_fouls else None,
     )
 
     return {
@@ -1022,6 +1123,8 @@ def start_background_annotation(
         # Goals are detected either way: marked landmarks, else YOLO goal boxes.
         "goal_detection_mode": "landmarks" if goal_mouths else "auto",
         "passes_only": passes_only,
+        "detect_fouls": run_fouls,
+        "foul_model_loaded": FOUL_MODEL_LOADED,
         "message": "Background annotation started. 5-second subvideos will stream progressively as they finish.",
     }
 

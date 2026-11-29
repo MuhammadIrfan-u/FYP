@@ -29,6 +29,10 @@ Logic
   behind a goal line between the posts it is never called out of play.
 * Out of play: ball seen outside the touchline/goal line (not in the goal) ->
   throw-in / corner / goal kick based on the line and the last team in control.
+* Foul: confirmed by ``foul_detection.FoulDetector`` (inside
+  ``TeamPossessionTracker``, from the separate foul model) and passed in as
+  ``foul_event``. This class logs it and counts fouls per team and per player
+  (committed / suffered). A foul does not change possession or stop play here.
 """
 
 from __future__ import annotations
@@ -71,6 +75,8 @@ def _cls(det: dict[str, Any]) -> str:
 class _PlayerStats:
     __slots__ = (
         "distance_m",
+        "fouls_committed",
+        "fouls_suffered",
         "goals",
         "last_t",
         "last_xy",
@@ -103,6 +109,8 @@ class _PlayerStats:
         self.possession_sec = 0.0
         self.turnovers = 0
         self.goals = 0
+        self.fouls_committed = 0
+        self.fouls_suffered = 0
 
     @property
     def team(self) -> int | None:
@@ -145,6 +153,8 @@ class MatchAnalytics:
         self.tackles = dict.fromkeys(TEAM_IDS, 0)  # won by team
         self.turnovers = dict.fromkeys(TEAM_IDS, 0)  # lost by team
         self.score = dict.fromkeys(TEAM_IDS, 0)
+        self.fouls = dict.fromkeys(TEAM_IDS, 0)  # committed by team
+        self.unattributed_fouls = 0
         self.team_x_sum = dict.fromkeys(TEAM_IDS, 0.0)
         self.team_x_n = dict.fromkeys(TEAM_IDS, 0)
         # Tactical heatmaps on a HEATMAP_CELL_M grid: [row = y cell, col = x cell].
@@ -252,11 +262,13 @@ class MatchAnalytics:
         image_width: int,
         image_height: int,
         goal_event: dict[str, Any] | None = None,
+        foul_event: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """One analysed sample.
 
         ``goal_event`` is the goal confirmed on this sample by the goal-landmark
         detector (``state["goal_event"]`` from ``TeamPossessionTracker``), if any.
+        ``foul_event`` is the foul confirmed on this sample (``state["foul_event"]``).
         """
         t = float(timestamp)
         dt = 0.0 if self.last_t is None else max(0.0, min(t - self.last_t, 2.0))
@@ -318,6 +330,9 @@ class MatchAnalytics:
             out_event = self._check_out(ball_xy, t)
             if out_event:
                 new_events.append(out_event)
+
+        if foul_event:
+            new_events.append(self._apply_foul(foul_event, t, players, ball_xy))
 
         # ---- carrier -----------------------------------------------------
         cand = self._pick_candidate(players, ball_xy)
@@ -399,6 +414,7 @@ class MatchAnalytics:
                 "team_1": self.passes_completed[1],
                 "team_2": self.passes_completed[2],
             },
+            "fouls": {"team_1": self.fouls[1], "team_2": self.fouls[2]},
             "events": new_events,
         }
 
@@ -789,6 +805,59 @@ class MatchAnalytics:
             description=desc,
         )
 
+    def _player(self, track_id: int) -> _PlayerStats:
+        ps = self.players.get(track_id)
+        if ps is None:
+            ps = self.players[track_id] = _PlayerStats(track_id)
+        return ps
+
+    def _apply_foul(
+        self,
+        foul_event: dict[str, Any],
+        t: float,
+        players: list[dict[str, Any]],
+        ball_xy: np.ndarray | None,
+    ) -> dict[str, Any]:
+        """Log a foul confirmed by the foul detector and count it."""
+        team = foul_event.get("team")
+        fouler = foul_event.get("fouling_player")
+        victim = foul_event.get("victim_player")
+        if team in TEAM_IDS:
+            self.fouls[team] += 1
+        else:
+            self.unattributed_fouls += 1
+        if fouler is not None:
+            self._player(int(fouler)).fouls_committed += 1
+        if victim is not None:
+            self._player(int(victim)).fouls_suffered += 1
+        # Where it happened: the fouling (else fouled) player's pitch position.
+        where = None
+        for tid in (fouler, victim):
+            match = next(
+                (p for p in players if tid is not None and p["track_id"] == tid),
+                None,
+            )
+            if match is not None:
+                where = match["xy"]
+                break
+        if where is None:
+            where = ball_xy if ball_xy is not None else self.ball_xy
+        return self._log(
+            "foul",
+            t,
+            team=team if team in TEAM_IDS else None,
+            fouling_player=fouler,
+            victim_player=victim,
+            victim_team=foul_event.get("victim_team"),
+            foul_id=foul_event.get("id"),
+            detected_at=foul_event.get("timestamp"),
+            confidence=foul_event.get("confidence"),
+            box=foul_event.get("box"),
+            start=where,
+            fouls={"team_1": self.fouls[1], "team_2": self.fouls[2]},
+            description=foul_event.get("description") or "Foul",
+        )
+
     def _check_out(self, ball_xy: np.ndarray | None, t: float) -> dict[str, Any] | None:
         if ball_xy is None or not self.ball_in_play:
             self.out_streak = 0 if ball_xy is not None else self.out_streak
@@ -910,6 +979,7 @@ class MatchAnalytics:
                 "tackles": self.tackles[t],
                 "turnovers": self.turnovers[t],
                 "goals": self.score[t],
+                "fouls": self.fouls[t],
                 "distance_km": round(dist / 1000.0, 2),
                 "mean_x_m": round(self.team_x_sum[t] / self.team_x_n[t], 1)
                 if self.team_x_n[t]
@@ -935,6 +1005,8 @@ class MatchAnalytics:
                     "turnovers": ps.turnovers,
                     "possession_sec": round(ps.possession_sec, 1),
                     "goals": ps.goals,
+                    "fouls_committed": ps.fouls_committed,
+                    "fouls_suffered": ps.fouls_suffered,
                 }
             )
         players.sort(key=lambda p: (-p["samples"], p["track_id"]))
@@ -966,6 +1038,13 @@ class MatchAnalytics:
             },
             "event_counts": dict(counts),
             "goals": [e for e in self.events if e["type"] == "goal"],
+            "fouls": {
+                "team_1": self.fouls[1],
+                "team_2": self.fouls[2],
+                "total": sum(self.fouls.values()) + self.unattributed_fouls,
+                "unattributed": self.unattributed_fouls,
+                "events": [e for e in self.events if e["type"] == "foul"],
+            },
             "events": self.events[-max_events:],
             "players": players,
             "pass_network": [

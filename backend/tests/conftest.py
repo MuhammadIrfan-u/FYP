@@ -129,6 +129,9 @@ def configured_mock_model(mock_detection_boxes, monkeypatch):
     monkeypatch.setattr(main, "model", mock_model)
     monkeypatch.setattr(main, "MODEL_LOADED", True)
     monkeypatch.setattr(main, "MODEL_CLASSES", mock_model.names)
+    # No real foul model in API tests; tests that need one mock it explicitly.
+    monkeypatch.setattr(main, "foul_model", None)
+    monkeypatch.setattr(main, "FOUL_MODEL_LOADED", False)
     return mock_model
 
 

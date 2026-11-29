@@ -21,6 +21,7 @@ import {
   CircleDot,
   Trophy,
   Goal,
+  Flag,
 } from 'lucide-react';
 import { useFootball } from '@/context/FootballContext';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -30,6 +31,7 @@ import { GoalLandmarkModal } from '@/components/common/GoalLandmarkModal';
 import { MatchStatsPanel } from '@/components/common/MatchStatsPanel';
 import {
   DetectionBox,
+  FoulEvent,
   GoalEvent,
   GoalLandmarkGoal,
   PossessionCarrier,
@@ -66,6 +68,10 @@ interface PossessionView {
   /** Goals from the marked goal landmarks. */
   goals: GoalEvent[];
   score: { team_1: number; team_2: number };
+  /** Fouls confirmed by the foul model, and fouls committed per team. */
+  fouls: FoulEvent[];
+  foulCounts: { team_1: number; team_2: number };
+  foulsEnabled: boolean;
 }
 
 const ZERO_SCORE = { team_1: 0, team_2: 0 };
@@ -113,6 +119,9 @@ function summaryToView(
     events: summary.events || [],
     goals: summary.goals?.goals || [],
     score: summary.goals?.score || ZERO_SCORE,
+    fouls: summary.fouls?.events || [],
+    foulCounts: summary.fouls?.fouls || ZERO_SCORE,
+    foulsEnabled: summary.fouls?.enabled ?? false,
   };
 }
 
@@ -131,6 +140,8 @@ export const AnalysisView: React.FC = () => {
     setAnalysisMode,
     startBackgroundSession,
     showToast,
+    detectFouls,
+    setDetectFouls,
   } = useFootball();
 
   const [selectedChunkIndex, setSelectedChunkIndex] = useState<number>(0);
@@ -168,6 +179,7 @@ export const AnalysisView: React.FC = () => {
   const [livePossession, setLivePossession] = useState<PossessionState | null>(null);
   const [liveEvents, setLiveEvents] = useState<PossessionEventItem[]>([]);
   const [liveGoals, setLiveGoals] = useState<GoalEvent[]>([]);
+  const [liveFouls, setLiveFouls] = useState<FoulEvent[]>([]);
 
   // Goal landmarks (optional): when marked, goals are detected from these goal
   // mouths; otherwise the backend detects them from the model's goal boxes.
@@ -246,6 +258,10 @@ export const AnalysisView: React.FC = () => {
         if (goal) {
           setLiveGoals((prev) => (prev.some((g) => g.id === goal.id) ? prev : [...prev, goal]));
         }
+        const foul = possession.foul_event;
+        if (foul) {
+          setLiveFouls((prev) => (prev.some((f) => f.id === foul.id) ? prev : [...prev, foul]));
+        }
       }
     },
     []
@@ -255,6 +271,7 @@ export const AnalysisView: React.FC = () => {
     setLivePossession(null);
     setLiveEvents([]);
     setLiveGoals([]);
+    setLiveFouls([]);
   }, []);
 
   // One view model for Live, Batch (timeline) and 5s Chunked modes.
@@ -281,6 +298,15 @@ export const AnalysisView: React.FC = () => {
           usingBatch && batchPossession
             ? batchPossession.goals?.score || ZERO_SCORE
             : livePossession.score || ZERO_SCORE,
+        fouls: usingBatch && batchPossession ? batchPossession.fouls?.events || [] : liveFouls,
+        foulCounts:
+          usingBatch && batchPossession
+            ? batchPossession.fouls?.fouls || ZERO_SCORE
+            : livePossession.fouls || ZERO_SCORE,
+        foulsEnabled:
+          usingBatch && batchPossession
+            ? batchPossession.fouls?.enabled ?? false
+            : livePossession.fouls_enabled ?? false,
       };
     }
     return usingBatch && batchPossession ? summaryToView(batchPossession, 'Batch') : null;
@@ -292,6 +318,7 @@ export const AnalysisView: React.FC = () => {
     livePossession,
     liveEvents,
     liveGoals,
+    liveFouls,
   ]);
 
   const lastPossessionEvent =
@@ -391,7 +418,13 @@ export const AnalysisView: React.FC = () => {
 
     try {
       const filename = activeVideo.filename;
-      const res = await analyzeVideoWithYOLO(filename, BATCH_SAMPLE_FPS, confidenceThreshold, classConfidences);
+      const res = await analyzeVideoWithYOLO(
+        filename,
+        BATCH_SAMPLE_FPS,
+        confidenceThreshold,
+        classConfidences,
+        detectFouls
+      );
       if (res && res.success) {
         setTimelineData(res.timeline);
         setBatchPossession(res.possession_summary ?? null);
@@ -588,6 +621,7 @@ export const AnalysisView: React.FC = () => {
                 onPlayStateChange={setIsPlaying}
                 videoFilename={videoBackendName}
                 goalMarks={goalMarks}
+                detectFouls={detectFouls}
               />
 
               {/* Real-time Detections Stream Table */}
@@ -1490,6 +1524,83 @@ export const AnalysisView: React.FC = () => {
                           </span>
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap bg-[#FEF3C7] text-[#92400E]">
                             {g.score.team_1}–{g.score.team_2}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Fouls (from the separate foul model, fouldetection.pt) */}
+              <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl p-4 shadow-2xs space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#242424] flex items-center gap-2">
+                    <Flag className="w-4 h-4 text-[#DC143C]" />
+                    Fouls
+                  </h4>
+                  <div className="flex items-center gap-3">
+                    {possessionView.foulsEnabled && (
+                      <div
+                        className="flex items-center gap-2 font-mono font-black text-lg text-[#242424]"
+                        title="Fouls committed per team"
+                      >
+                        {possessionView.teams.map((t, i) => (
+                          <React.Fragment key={t.team_id}>
+                            {i > 0 && <span className="text-[#858585]">–</span>}
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className="w-2.5 h-2.5 rounded-sm"
+                                style={{ backgroundColor: t.color_hex || '#A3A3A3' }}
+                              />
+                              {t.team_id === 1
+                                ? possessionView.foulCounts.team_1
+                                : possessionView.foulCounts.team_2}
+                            </span>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    )}
+                    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[#555555] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={detectFouls}
+                        onChange={(e) => setDetectFouls(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-[#DC143C] cursor-pointer"
+                      />
+                      Detect fouls
+                    </label>
+                  </div>
+                </div>
+                {!possessionView.foulsEnabled ? (
+                  <p className="text-[11px] text-[#858585]">
+                    {detectFouls
+                      ? 'Foul detection did not run for this analysis (the foul model is not loaded, or it was switched off when the analysis started).'
+                      : 'Foul detection is off. Switch it on to run the foul model on the next analysis.'}
+                  </p>
+                ) : possessionView.fouls.length === 0 ? (
+                  <p className="text-[11px] text-[#858585]">
+                    No fouls yet. A foul counts when the foul model sees it on at least two nearby
+                    samples; one long foul is counted once.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#E8E3D8] text-xs">
+                    {possessionView.fouls.map((f) => {
+                      const team = possessionView.teams.find((t) => t.team_id === f.team);
+                      return (
+                        <div key={f.id} className="py-2 flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-[#858585] w-14 shrink-0">
+                            {formatEventTime(f.timestamp)}
+                          </span>
+                          <div className="flex items-center gap-1.5 flex-1 min-w-0 font-semibold text-[#242424]">
+                            <span
+                              className="w-2.5 h-2.5 rounded-sm shrink-0"
+                              style={{ backgroundColor: team?.color_hex || '#A3A3A3' }}
+                            />
+                            <span className="truncate">{f.description}</span>
+                          </div>
+                          <span className="text-[10px] font-mono text-[#858585] whitespace-nowrap">
+                            {Math.round(f.confidence * 100)}% conf
                           </span>
                         </div>
                       );

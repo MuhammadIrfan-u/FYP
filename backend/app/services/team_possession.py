@@ -32,6 +32,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from app import model_config
+from app.services.foul_detection import FoulDetector
 from app.services.goal_detection import GoalDetector
 from app.services.goal_landmarks import GoalMouth
 
@@ -505,6 +506,8 @@ class TeamPossessionTracker:
             # Goal detection from the user's goal landmarks (none until set).
             self.goal_detector = GoalDetector()
             self.goal_source_video: str | None = None
+            # Fouls from the separate foul model (enabled once it sends boxes).
+            self.foul_detector = FoulDetector()
 
     def set_goal_mouths(
         self, goal_mouths: list[GoalMouth] | None, source_video: str | None = None
@@ -783,12 +786,17 @@ class TeamPossessionTracker:
         frame_bgr: np.ndarray,
         detections: list[dict[str, Any]],
         timestamp: float | None = None,
+        foul_detections: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Update teams, tracks and possession from one frame.
 
         Player detections are enriched in place with ``team_id``, ``team_label``,
         ``team_color_hex``, ``team_color_name``, ``jersey_color_hex``,
         ``jersey_color_name``, ``track_id`` and ``has_ball``. Returns the possession state.
+
+        ``foul_detections`` are the foul model's boxes for this frame (``None`` when
+        the foul model did not run). They are kept apart from ``detections`` and
+        only used to confirm and attribute fouls, after players are tracked.
         """
         with self._lock:
             self.frame_index += 1
@@ -913,6 +921,12 @@ class TeamPossessionTracker:
                 carrier=carrier,
                 frame_bgr=frame_bgr,
             )
+            foul_event = self.foul_detector.update(
+                foul_detections,
+                players,
+                timestamp=timestamp,
+                frame_index=self.frame_index,
+            )
 
             return {
                 "frame_index": self.frame_index,
@@ -938,6 +952,9 @@ class TeamPossessionTracker:
                 "goals_enabled": self.goal_detector.enabled,
                 "goal_detection_mode": self.goal_detector.mode,
                 "goals_marked": len(self.goal_detector.goal_mouths),
+                "foul_event": foul_event,
+                "fouls": self.foul_detector.counts(),
+                "fouls_enabled": self.foul_detector.enabled,
             }
 
     def process_goal_roi_frame(
@@ -989,6 +1006,7 @@ class TeamPossessionTracker:
                 "teams_ready": self.team_centroids is not None,
                 "active_tracks": len(self.tracks),
                 "goals": self.goal_detector.summary(),
+                "fouls": self.foul_detector.summary(),
             }
 
 
