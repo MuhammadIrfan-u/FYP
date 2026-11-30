@@ -17,6 +17,12 @@ from pydantic import BaseModel, Field
 from ultralytics import YOLO
 
 from app import model_config
+from app.services.foul_detection import (
+    MAX_CROP_BOX_AREA_PCT,
+    FoulAnchorMemory,
+    ball_foul_crop_box,
+    crop_to_frame_pct,
+)
 from app.services.goal_landmarks import (
     POINT_IDS as GOAL_POINT_IDS,
 )
@@ -239,9 +245,18 @@ def parse_detections(
 
 
 def run_foul_model(
-    frame: np.ndarray, foul_confidences: dict[str, float] | None = None
+    frame: np.ndarray,
+    foul_confidences: dict[str, float] | None = None,
+    detections: list[dict[str, Any]] | None = None,
+    anchor_pct: tuple[float, float] | None = None,
 ) -> list[dict[str, Any]] | None:
     """Foul-model boxes for one frame, or ``None`` when there is no foul model.
+
+    With the frame's main-model ``detections`` (and/or ``anchor_pct``, the last
+    ball/carrier position seen within 1.5 s), the foul model runs on a square
+    crop around the ball (see ``foul_detection.ball_foul_crop_box``) and boxes are
+    mapped back to full-frame percent. No anchor at all -> ``[]`` without running
+    the model. Without either argument the whole frame is used (as before).
 
     Kept apart from the main detections (and tagged ``source: "foul_model"``), so
     they never reach off-pitch filtering, team clustering, passes or goals. Any
@@ -253,8 +268,17 @@ def run_foul_model(
         confs = dict(model_config.DEFAULT_FOUL_CLASS_CONFIDENCES)
         confs.update(foul_confidences or {})
         min_conf = min(confs.values())
+        frame_h, frame_w = frame.shape[:2]
+        crop = None
+        image = frame
+        if detections is not None or anchor_pct is not None:
+            crop = ball_foul_crop_box(frame_w, frame_h, detections, anchor_pct)
+            if crop is None:
+                return []  # no ball nearby: skip (fouls happen around the ball)
+            x1, y1, x2, y2 = crop
+            image = np.ascontiguousarray(frame[y1:y2, x1:x2])
         results = foul_model(
-            frame, imgsz=FOUL_INFER_IMGSZ, conf=min_conf, verbose=False
+            image, imgsz=FOUL_INFER_IMGSZ, conf=min_conf, verbose=False
         )
         parsed = parse_detections(
             results,
@@ -263,11 +287,16 @@ def run_foul_model(
             names=foul_model.names,
             id_prefix="foul",
         )
-        fouls = [
-            d for d in parsed["detections"] if model_config.is_foul_class(d["class"])
-        ]
-        for d in fouls:
+        fouls = []
+        for d in parsed["detections"]:
+            if not model_config.is_foul_class(d["class"]):
+                continue
+            if crop is not None:
+                if float(d["w"]) * float(d["h"]) > MAX_CROP_BOX_AREA_PCT:
+                    continue  # box filling the whole crop: hallucination
+                crop_to_frame_pct(d, crop, frame_w, frame_h)
             d["source"] = "foul_model"
+            fouls.append(d)
         return fouls
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Foul model failed (ignored): {e}")
@@ -432,16 +461,25 @@ async def analyze_frame(raw_request: Request):
         conf_threshold=confidence_threshold,
         class_confidences=class_confidences,
     )
-    foul_detections = (
-        run_foul_model(img_bgr, foul_confidences) if detect_fouls else None
-    )
-
     # Team clustering + possession. Without a session_id, a throwaway tracker still
     # labels teams for this single frame.
     if session_id:
         tracker = get_or_create_session_tracker(str(session_id), reset=reset_session)
     else:
         tracker = TeamPossessionTracker()
+
+    # Foul model on a ball-centred crop; the session remembers the last ball /
+    # carrier position to bridge a ball hidden during a tackle.
+    foul_detections = None
+    if detect_fouls:
+        anchor_t = frame_timestamp if frame_timestamp is not None else time.time()
+        foul_detections = run_foul_model(
+            img_bgr,
+            foul_confidences,
+            detections=parsed["detections"],
+            anchor_pct=tracker.foul_anchor.recent(anchor_t),
+        )
+        tracker.foul_anchor.remember(parsed["detections"], anchor_t)
     # Goal landmarks of this video (loaded once per session, again after a reset).
     if frame_video and tracker.goal_source_video != Path(str(frame_video)).name:
         tracker.set_goal_mouths(
@@ -601,6 +639,7 @@ def analyze_video(
         goal_mouths=load_goal_mouths(calibrations_dir(), video_path.name)
         or load_goal_mouths(calibrations_dir(), video_filename)
     )
+    foul_anchor = FoulAnchorMemory()
 
     timeline = {}
     aggregated_counts = model_config.empty_class_counts()
@@ -624,9 +663,15 @@ def analyze_video(
                 class_confidences=parsed_class_confidences,
             )
 
-            foul_detections = (
-                run_foul_model(frame, foul_confidences) if detect_fouls else None
-            )
+            foul_detections = None
+            if detect_fouls:
+                foul_detections = run_foul_model(
+                    frame,
+                    foul_confidences,
+                    detections=parsed["detections"],
+                    anchor_pct=foul_anchor.recent(timestamp),
+                )
+                foul_anchor.remember(parsed["detections"], timestamp)
 
             frame_possession = possession_tracker.process_frame(
                 frame,
@@ -1115,7 +1160,14 @@ def start_background_annotation(
         passes_only=passes_only,
         goal_mouths=goal_mouths,
         foul_detect_fn=(
-            (lambda frame: run_foul_model(frame, foul_confidences))
+            (
+                lambda frame, detections=None, anchor_pct=None: run_foul_model(
+                    frame,
+                    foul_confidences,
+                    detections=detections,
+                    anchor_pct=anchor_pct,
+                )
+            )
             if run_fouls
             else None
         ),

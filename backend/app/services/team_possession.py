@@ -33,7 +33,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from app import model_config
-from app.services.foul_detection import FoulDetector
+from app.services.foul_detection import FoulAnchorMemory, FoulDetector
 from app.services.goal_detection import GoalDetector
 from app.services.goal_landmarks import GoalMouth
 
@@ -511,6 +511,9 @@ class TeamPossessionTracker:
             self.goal_source_video: str | None = None
             # Fouls from the separate foul model (enabled once it sends boxes).
             self.foul_detector = FoulDetector()
+            # Last ball / carrier position for the foul model's ball-centred crop
+            # (live frames). Only read by the foul model, never by tracking.
+            self.foul_anchor = FoulAnchorMemory()
 
     def set_goal_mouths(
         self, goal_mouths: list[GoalMouth] | None, source_video: str | None = None

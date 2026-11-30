@@ -45,6 +45,13 @@ so evidence also has to pass precision filters before it opens or extends a cand
 
 Detections use the same percent coordinates as everything else
 (``{class, confidence, x, y, w, h}``, top-left origin).
+
+**Ball-centred crop.** Fouls happen around the ball and the foul model is a 640 px
+YOLOv8n, so it runs on a square crop around the ball (:func:`ball_foul_crop_box`)
+rather than on the whole frame: players are seen at a higher resolution and
+off-the-ball areas never produce boxes. The anchor is the ball, else the
+``player with ball``, else the last ball/carrier seen within 1.5 s
+(:class:`FoulAnchorMemory`); with none, the foul model is skipped for that frame.
 """
 
 from __future__ import annotations
@@ -54,6 +61,8 @@ from collections import Counter
 from typing import Any
 
 from app.model_config import (
+    BALL_CLASS,
+    CARRIER_CLASS,
     FOUL_CLASS,
     FOULING_PLAYER_CLASS,
     PLAYER_CLASSES,
@@ -533,3 +542,138 @@ class FoulDetector:
             "rejections": {"flicker": self.flicker_rejections, **self.rejections},
             "events": list(self.events),
         }
+
+
+# ---------------------------------------------------------------------------
+# Ball-centred crop for foul inference
+# ---------------------------------------------------------------------------
+
+ANCHOR_MAX_AGE_SEC = 1.5
+"""How long the last ball / carrier position stands in for a hidden ball."""
+CROP_PLAYER_HEIGHTS = 2.8
+"""Crop side in median player heights (two tangled players plus context)."""
+CROP_UPWARD_SHIFT = 0.15
+"""Ball anchors sit at the players' feet: move the crop up by this share of it."""
+MAX_CROP_BOX_AREA_PCT = 9000.0
+"""Foul boxes covering more than 90% of the crop are hallucinations."""
+
+
+def _best(detections: list[dict[str, Any]], cls_name: str) -> dict[str, Any] | None:
+    cands = [d for d in detections if _cls(d) == cls_name]
+    return max(cands, key=lambda d: float(d.get("confidence", 0.0)), default=None)
+
+
+def foul_anchor(
+    detections: list[dict[str, Any]] | None,
+    anchor_pct: tuple[float, float] | None = None,
+) -> tuple[float, float, str] | None:
+    """Crop anchor in percent ``(x, y, kind)``, or ``None`` (skip foul inference).
+
+    Priority: the strongest ``football`` box centre (``kind="ball"``), else the
+    ``player with ball`` box centre (``"carrier"``), else ``anchor_pct``, the last
+    ball/carrier position the caller saw within 1.5 s (``"recent"``).
+    """
+    detections = detections or []
+    ball = _best(detections, BALL_CLASS)
+    if ball is not None:
+        cx, cy = _center(_box(ball))
+        return cx, cy, "ball"
+    carrier = _best(detections, CARRIER_CLASS)
+    if carrier is not None:
+        cx, cy = _center(_box(carrier))
+        return cx, cy, "carrier"
+    if anchor_pct is not None:
+        return float(anchor_pct[0]), float(anchor_pct[1]), "recent"
+    return None
+
+
+def crop_side_px(
+    frame_w: int, frame_h: int, detections: list[dict[str, Any]] | None
+) -> int:
+    """Square crop side: 2.8 median player heights, clamped for any resolution."""
+    heights = sorted(
+        float(d.get("h", 0.0)) / 100.0 * frame_h
+        for d in detections or []
+        if _cls(d) in PLAYER_CLASSES and float(d.get("h", 0.0)) > 0
+    )
+    if heights:
+        n = len(heights)
+        median = (
+            heights[n // 2] if n % 2 else (heights[n // 2 - 1] + heights[n // 2]) / 2
+        )
+        side = CROP_PLAYER_HEIGHTS * median
+    else:
+        side = 0.50 * frame_h
+    hi = min(frame_w, frame_h, 0.75 * frame_h)
+    lo = min(max(256.0, 0.35 * frame_h), hi)
+    return round(max(lo, min(side, hi)))
+
+
+def ball_foul_crop_box(
+    frame_w: int,
+    frame_h: int,
+    detections: list[dict[str, Any]] | None,
+    anchor_pct: tuple[float, float] | None = None,
+) -> tuple[int, int, int, int] | None:
+    """Square ``(x1, y1, x2, y2)`` pixel crop around the ball, or ``None``.
+
+    The window keeps its size near the frame edges: it slides back inside the
+    frame instead of shrinking.
+    """
+    anchor = foul_anchor(detections, anchor_pct)
+    if anchor is None or frame_w <= 0 or frame_h <= 0:
+        return None
+    ax, ay, kind = anchor
+    side = min(crop_side_px(frame_w, frame_h, detections), frame_w, frame_h)
+    cx = ax / 100.0 * frame_w
+    cy = ay / 100.0 * frame_h
+    if kind != "carrier":  # ball (or last ball) at the feet: bodies are above
+        cy -= CROP_UPWARD_SHIFT * side
+    x1 = round(min(max(cx - side / 2.0, 0.0), frame_w - side))
+    y1 = round(min(max(cy - side / 2.0, 0.0), frame_h - side))
+    return x1, y1, x1 + side, y1 + side
+
+
+def crop_to_frame_pct(
+    det: dict[str, Any],
+    crop: tuple[int, int, int, int],
+    frame_w: int,
+    frame_h: int,
+) -> dict[str, Any]:
+    """Remap a detection from crop percent to full-frame percent (in place)."""
+    x1, y1, x2, y2 = crop
+    cw, ch = x2 - x1, y2 - y1
+    det["x"] = (x1 + float(det["x"]) / 100.0 * cw) / frame_w * 100.0
+    det["y"] = (y1 + float(det["y"]) / 100.0 * ch) / frame_h * 100.0
+    det["w"] = float(det["w"]) / 100.0 * cw / frame_w * 100.0
+    det["h"] = float(det["h"]) / 100.0 * ch / frame_h * 100.0
+    return det
+
+
+class FoulAnchorMemory:
+    """Last ball / carrier position, to bridge a ball hidden during a tackle."""
+
+    def __init__(self, max_age_sec: float = ANCHOR_MAX_AGE_SEC):
+        self.max_age_sec = max_age_sec
+        self.reset()
+
+    def reset(self) -> None:
+        self._last: tuple[float, float, float] | None = None
+
+    def recent(self, t: float | None) -> tuple[float, float] | None:
+        """Position seen within ``max_age_sec`` before ``t`` (``None`` if stale)."""
+        if self._last is None or t is None:
+            return None
+        x, y, seen_t = self._last
+        age = float(t) - seen_t
+        return (x, y) if 0.0 <= age <= self.max_age_sec else None
+
+    def remember(
+        self, detections: list[dict[str, Any]] | None, t: float | None
+    ) -> None:
+        """Store this frame's ball (else carrier) position, if there is one."""
+        if t is None:
+            return
+        anchor = foul_anchor(detections)
+        if anchor is not None:
+            self._last = (anchor[0], anchor[1], float(t))

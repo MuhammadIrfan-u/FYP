@@ -5,11 +5,20 @@ import subprocess
 import sys
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from app import main, model_config
 from app.services import team_possession as tp
-from app.services.foul_detection import FoulDetector, box_iou
+from app.services.foul_detection import (
+    FoulAnchorMemory,
+    FoulDetector,
+    ball_foul_crop_box,
+    box_iou,
+    crop_side_px,
+    crop_to_frame_pct,
+    foul_anchor,
+)
 from app.services.match_analytics import MatchAnalytics
 from app.services.team_possession import TeamPossessionTracker
 from tests.conftest import MockBox, MockYOLOResult
@@ -323,26 +332,66 @@ def test_match_analytics_logs_and_counts_fouls(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def mock_foul_model(monkeypatch):
-    model = MagicMock()
+def crop_aware_foul_model(monkeypatch, frame_boxes):
+    """Mock foul model whose boxes are given in *full-frame* normalised coordinates.
+
+    It records the crop ``run_foul_model`` picked and returns the boxes in that
+    crop's normalised coordinates, like the real model would see them.
+    """
+    seen: dict = {}
+    real_crop = main.ball_foul_crop_box
+
+    def spy_crop(frame_w, frame_h, detections, anchor_pct=None):
+        box = real_crop(frame_w, frame_h, detections, anchor_pct)
+        seen.update(crop=box, frame=(frame_w, frame_h))
+        return box
+
+    def infer(image, **kwargs):
+        if seen.get("crop") is None:
+            fx1, fy1, cw, ch = 0, 0, image.shape[1], image.shape[0]
+            fw, fh = cw, ch
+        else:
+            fx1, fy1, x2, y2 = seen["crop"]
+            cw, ch = x2 - fx1, y2 - fy1
+            fw, fh = seen["frame"]
+        boxes = [
+            MockBox(
+                cls,
+                conf,
+                [
+                    (cx * fw - fx1) / cw,
+                    (cy * fh - fy1) / ch,
+                    w * fw / cw,
+                    h * fh / ch,
+                ],
+            )
+            for cls, conf, (cx, cy, w, h) in frame_boxes
+        ]
+        return [MockYOLOResult(boxes)]
+
+    model = MagicMock(side_effect=infer)
     model.names = FOUL_NAMES
-    # Normalised centre boxes over the mocked main model's player (0.2, 0.3) and
-    # "player with ball" (0.4, 0.6) detections (see conftest).
-    model.return_value = [
-        MockYOLOResult(
-            [
-                MockBox(0, 0.80, [0.32, 0.45, 0.45, 0.6]),
-                MockBox(1, 0.70, [0.2, 0.3, 0.15, 0.4]),
-                MockBox(2, 0.65, [0.4, 0.6, 0.2, 0.5]),
-                MockBox(0, 0.10, [0.9, 0.9, 0.05, 0.05]),  # below 0.35: dropped
-            ]
-        )
-    ]
+    monkeypatch.setattr(main, "ball_foul_crop_box", spy_crop)
     monkeypatch.setattr(main, "foul_model", model)
     monkeypatch.setattr(main, "FOUL_MODEL_LOADED", True)
     monkeypatch.setattr(main, "FOUL_MODEL_CLASSES", FOUL_NAMES)
+    model.seen = seen
     return model
+
+
+@pytest.fixture
+def mock_foul_model(monkeypatch):
+    # Full-frame normalised centre boxes over the mocked main model's player
+    # (0.2, 0.3) and "player with ball" (0.4, 0.6) detections (see conftest).
+    return crop_aware_foul_model(
+        monkeypatch,
+        [
+            (0, 0.80, (0.32, 0.45, 0.45, 0.6)),
+            (1, 0.70, (0.2, 0.3, 0.15, 0.4)),
+            (2, 0.65, (0.4, 0.6, 0.2, 0.5)),
+            (0, 0.10, (0.6, 0.5, 0.05, 0.05)),  # below 0.35: dropped
+        ],
+    )
 
 
 def test_model_info_reports_foul_model(client, mock_foul_model):
@@ -369,8 +418,11 @@ def test_analyze_frame_confirms_and_attributes_foul(
     # Foul boxes stay out of the main detections.
     assert not any(model_config.is_foul_class(d["class"]) for d in res["detections"])
     assert res["possession"]["foul_event"] is None
-    _, kwargs = mock_foul_model.call_args
+    args, kwargs = mock_foul_model.call_args
     assert kwargs["imgsz"] == 640
+    # 160x120 frame, ball at the centre: a 90 px square crop, shifted up.
+    assert mock_foul_model.seen["crop"] == (35, 2, 125, 92)
+    assert args[0].shape[:2] == (90, 90)
 
     res = client.post("/api/analyze-frame", json={**payload, "timestamp": 0.2}).json()
     event = res["possession"]["foul_event"]
@@ -459,7 +511,8 @@ def test_worker_reports_fouls_in_chunks_and_match_stats(tmp_path, sample_video_p
         ]
         return {"detections": dets, "class_counts": {"player": 3, "football": 1}}
 
-    def fake_fouls(frame):
+    def fake_fouls(frame, detections=None, anchor_pct=None):
+        assert any(d["class"] == "football" for d in detections)
         return [
             fdet("foul", (19, 29, 11, 17)),
             fdet("fouling_player", fouler, 0.7),
@@ -834,3 +887,180 @@ def test_goal_banner_is_never_replaced_by_a_foul_while_showing():
     assert should_replace_banner(pas, 5, 60, foul) is True
     assert should_replace_banner(None, 0, 60, pas) is True
     assert should_replace_banner(goal, 5, 60, None) is False
+
+
+# ---------------------------------------------------------------------------
+# Ball-centred crop for foul inference
+# ---------------------------------------------------------------------------
+
+
+def ball_at(cx, cy, conf=0.8):
+    return fdet("football", (cx - 0.25, cy - 0.5, 0.5, 1.0), conf)
+
+
+def _box_of(d):
+    return (d["x"], d["y"], d["w"], d["h"])
+
+
+def assert_square_inside(box, fw, fh):
+    x1, y1, x2, y2 = box
+    assert x2 - x1 == y2 - y1 > 0
+    assert x1 >= 0 and y1 >= 0 and x2 <= fw and y2 <= fh
+
+
+def test_crop_centres_on_ball_with_upward_shift_at_1080p():
+    fw, fh = 1920, 1080
+    players = [fdet("player", (40.0, 40.0, 3.0, 20.0)) for _ in range(3)]  # 216 px
+    box = ball_foul_crop_box(fw, fh, [*players, ball_at(50.0, 60.0)])
+    side = round(2.8 * 216)  # 605, inside [378, 810]
+    assert box[2] - box[0] == side
+    assert_square_inside(box, fw, fh)
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    assert cx == pytest.approx(960, abs=1)
+    assert cy == pytest.approx(648 - 0.15 * side, abs=1)  # moved up from the ball
+
+
+@pytest.mark.parametrize(
+    ("fw", "fh", "players", "expected"),
+    [
+        (854, 480, [], 256),  # 0.5*480=240 -> floor 256
+        (1280, 720, [], 360),  # 0.5*720
+        (1920, 1080, [], 540),
+        (3840, 2160, [], 1080),
+        (1920, 1080, [fdet("player", (0, 0, 2, 5))], 378),  # tiny players: floor
+        (1920, 1080, [fdet("player", (0, 0, 2, 60))], 810),  # close-up: 0.75*h cap
+        (300, 200, [], 150),  # never larger than 0.75*h / the frame
+    ],
+)
+def test_crop_side_scales_with_resolution(fw, fh, players, expected):
+    assert crop_side_px(fw, fh, players) == expected
+    box = ball_foul_crop_box(fw, fh, [*players, ball_at(50.0, 50.0)])
+    assert box[2] - box[0] == expected
+    assert_square_inside(box, fw, fh)
+
+
+@pytest.mark.parametrize(
+    "ball", [(0.5, 0.5), (99.5, 0.5), (0.5, 99.5), (99.5, 99.5), (50.0, 2.0)]
+)
+def test_crop_slides_inside_frame_near_edges(ball):
+    for fw, fh in ((854, 480), (1920, 1080)):
+        box = ball_foul_crop_box(fw, fh, [ball_at(*ball)])
+        assert box[2] - box[0] == crop_side_px(fw, fh, [])  # not shrunk
+        assert_square_inside(box, fw, fh)
+
+
+def test_anchor_priority_ball_then_carrier_then_recent():
+    carrier = fdet("player with ball", (20.0, 30.0, 4.0, 20.0))
+    weak, strong = ball_at(70.0, 70.0, 0.3), ball_at(60.0, 50.0, 0.9)
+    assert foul_anchor([carrier, weak, strong], (5.0, 5.0)) == (60.0, 50.0, "ball")
+    assert foul_anchor([carrier], (5.0, 5.0)) == (22.0, 40.0, "carrier")
+    lone = [fdet("player", (1, 1, 2, 2))]
+    assert foul_anchor(lone, (5.0, 5.0)) == (5.0, 5.0, "recent")
+    assert foul_anchor([], None) is None
+    assert ball_foul_crop_box(1920, 1080, [], None) is None
+
+    # The carrier anchor is the body centre already: no upward shift.
+    box = ball_foul_crop_box(1920, 1080, [carrier])
+    assert (box[1] + box[3]) / 2 == pytest.approx(0.40 * 1080, abs=1)
+
+
+def test_anchor_memory_bridges_a_hidden_ball_for_1_5_s():
+    mem = FoulAnchorMemory()
+    assert mem.recent(0.0) is None
+    mem.remember([ball_at(30.0, 40.0)], 10.0)
+    mem.remember([fdet("player", (1, 1, 2, 2))], 10.2)  # no ball: kept
+    assert mem.recent(11.0) == (30.0, 40.0)
+    assert mem.recent(11.5) == (30.0, 40.0)
+    assert mem.recent(11.6) is None  # stale
+    assert mem.recent(9.0) is None  # seek backwards
+    mem.reset()
+    assert mem.recent(10.5) is None
+
+
+def test_crop_to_frame_pct_formula():
+    det = {"x": 10.0, "y": 20.0, "w": 50.0, "h": 25.0}
+    crop_to_frame_pct(det, (100, 50, 300, 250), 1000, 500)
+    assert det == pytest.approx({"x": 12.0, "y": 18.0, "w": 10.0, "h": 10.0})
+
+
+def _norm(b):
+    x, y, w, h = b
+    return ((x + w / 2) / 100, (y + h / 2) / 100, w / 100, h / 100)
+
+
+def test_cropped_boxes_map_back_onto_tracked_players(monkeypatch):
+    fw, fh = 1920, 1080
+    frame = np.zeros((fh, fw, 3), dtype=np.uint8)
+    fouler = player(7, 1, (44.0, 40.0, 3.0, 20.0))
+    victim = player(12, 2, (47.0, 41.0, 3.0, 20.0))
+    far = player(3, 1, (5.0, 40.0, 3.0, 20.0))
+    dets = [fouler, victim, far, ball_at(47.0, 60.0)]
+    model = crop_aware_foul_model(
+        monkeypatch,
+        [
+            (0, 0.8, _norm((43.0, 39.0, 8.0, 23.0))),
+            (1, 0.7, _norm(_box_of(fouler))),
+            (2, 0.7, _norm(_box_of(victim))),
+        ],
+    )
+    out = main.run_foul_model(frame, detections=dets)
+    crop = model.seen["crop"]
+    args, _ = model.call_args
+    assert args[0].shape[:2] == (crop[3] - crop[1], crop[2] - crop[0])
+    assert args[0].shape[:2] != (fh, fw)
+    by_cls = {d["class"]: d for d in out}
+    assert by_cls.keys() == {"foul", "fouling_player", "victim"}
+    for cls, p in (("fouling_player", fouler), ("victim", victim)):
+        assert _box_of(by_cls[cls]) == pytest.approx(_box_of(p), abs=0.05)
+    det = FoulDetector()
+    assert det.match_player(_box_of(by_cls["fouling_player"]), dets) is fouler
+    assert det.match_player(_box_of(by_cls["victim"]), dets) is victim
+    # The whole pipeline confirms the foul on the right players.
+    events = [det.update(out, dets, timestamp=t) for t in (0.0, 0.2)]
+    assert events[-1]["fouling_player"] == 7 and events[-1]["victim_player"] == 12
+
+
+def test_box_filling_the_crop_is_rejected(monkeypatch):
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    model = crop_aware_foul_model(monkeypatch, [])
+    model.side_effect = lambda image, **kw: [
+        MockYOLOResult(
+            [
+                MockBox(0, 0.9, [0.5, 0.5, 0.97, 0.97]),  # 94% of the crop
+                MockBox(0, 0.9, [0.5, 0.5, 0.5, 0.5]),
+            ]
+        )
+    ]
+    out = main.run_foul_model(frame, detections=[ball_at(50.0, 50.0)])
+    assert len(out) == 1 and out[0]["source"] == "foul_model"
+
+
+def test_no_anchor_skips_the_foul_model(monkeypatch):
+    frame = np.zeros((480, 854, 3), dtype=np.uint8)
+    model = crop_aware_foul_model(monkeypatch, [(0, 0.9, (0.5, 0.5, 0.1, 0.1))])
+    # No ball, no carrier, no recent position: [] (detector still ticks), no call.
+    lone = [fdet("player", (1, 1, 2, 9))]
+    assert main.run_foul_model(frame, detections=lone) == []
+    model.assert_not_called()
+    # A recent position alone is enough.
+    out = main.run_foul_model(frame, detections=[], anchor_pct=(50.0, 50.0))
+    assert len(out) == 1 and model.call_count == 1
+
+
+def test_without_detections_runs_on_the_full_frame(monkeypatch):
+    frame = np.zeros((480, 854, 3), dtype=np.uint8)
+    model = crop_aware_foul_model(monkeypatch, [(0, 0.9, (0.5, 0.5, 0.1, 0.1))])
+    out = main.run_foul_model(frame)
+    args, _ = model.call_args
+    assert args[0].shape[:2] == (480, 854)
+    assert out[0]["x"] == pytest.approx(45.0) and out[0]["w"] == pytest.approx(10.0)
+
+
+def test_live_session_remembers_the_ball_for_foul_crops(
+    client, mock_foul_model, sample_base64_image
+):
+    payload = {"image": sample_base64_image, "session_id": "foul-anchor"}
+    client.post("/api/analyze-frame", json={**payload, "timestamp": 1.0})
+    tracker = tp.get_or_create_session_tracker("foul-anchor")
+    assert tracker.foul_anchor.recent(2.0) == pytest.approx((50.0, 50.0))
+    assert tracker.foul_anchor.recent(3.0) is None

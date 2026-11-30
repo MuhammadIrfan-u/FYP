@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from app import model_config
+from app.services.foul_detection import FoulAnchorMemory
 from app.services.pass_detection import PassDetector
 from app.services.team_possession import TeamPossessionTracker, hex_to_bgr
 
@@ -987,8 +988,10 @@ def run_chunked_annotation_worker(
 ) -> None:
     """Worker function executing in a background thread to annotate 5s chunks progressively.
 
-    ``foul_detect_fn(frame) -> list[dict]`` runs the separate foul model on the same
-    inferred frames (``None`` = no foul detection). Its boxes are kept out of the main
+    ``foul_detect_fn(frame, detections, anchor_pct) -> list[dict]`` runs the separate
+    foul model on the same inferred frames, on a crop around the ball found in this
+    frame's main ``detections`` (else ``anchor_pct``, the last ball/carrier position
+    seen within 1.5 s) (``None`` = no foul detection). Its boxes are kept out of the main
     detections, so off-pitch filtering, passes and goals never see them.
 
     ``goal_mouths`` are the user's goal landmarks (``goal_landmarks.GoalMouth``); goals
@@ -1084,6 +1087,7 @@ def run_chunked_annotation_worker(
         )
         # Team-agnostic pass counter, shared across chunks so boundary passes count once.
         pass_detector = PassDetector(sample_fps=fps / infer_interval)
+        foul_anchor = FoulAnchorMemory()
         total_passes = 0
         last_pass_event: dict[str, Any] | None = None
         last_pass_frame = 0
@@ -1170,7 +1174,14 @@ def run_chunked_annotation_worker(
                     frame_foul_dets: list[dict[str, Any]] | None = None
                     if foul_detect_fn is not None and not passes_only:
                         try:
-                            frame_foul_dets = foul_detect_fn(frame) or []
+                            main_dets = latest_parsed.get("detections", [])
+                            frame_foul_dets = (
+                                foul_detect_fn(
+                                    frame, main_dets, foul_anchor.recent(timestamp)
+                                )
+                                or []
+                            )
+                            foul_anchor.remember(main_dets, timestamp)
                         except Exception as foul_err:  # noqa: BLE001
                             logger.warning(f"Foul model exception: {foul_err}")
                             frame_foul_dets = []
