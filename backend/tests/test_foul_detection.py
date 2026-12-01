@@ -84,7 +84,7 @@ def test_foul_classes_stay_out_of_player_and_official_classes():
         assert not model_config.is_official(c)
         assert model_config.is_foul_class(c)
     assert model_config.FOUL_INFER_IMGSZ == 640
-    assert model_config.FOUL_MODEL_FILENAME == "fouldetection.pt"
+    assert model_config.FOUL_MODEL_FILENAME == "foul_detection.pt"
 
 
 def test_split_class_confidences_separates_models():
@@ -103,7 +103,7 @@ def test_foul_model_file_loads():
     """Load the real weights in a subprocess (conftest mocks ultralytics here)."""
     path = model_config.ASSETS_DIR / model_config.FOUL_MODEL_FILENAME
     if not path.exists():
-        pytest.skip("fouldetection.pt is not in backend/assets")
+        pytest.skip("foul_detection.pt is not in backend/assets")
     code = (
         "import json, sys; from ultralytics import YOLO; "
         "m = YOLO(sys.argv[1], task='detect'); "
@@ -397,7 +397,7 @@ def mock_foul_model(monkeypatch):
 def test_model_info_reports_foul_model(client, mock_foul_model):
     info = client.get("/api/model-info").json()
     assert info["foul_model_loaded"] is True
-    assert info["foul_model_filename"] == "fouldetection.pt"
+    assert info["foul_model_filename"] == "foul_detection.pt"
     assert info["foul_classes"] == {str(k): v for k, v in FOUL_NAMES.items()}
 
 

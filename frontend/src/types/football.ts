@@ -17,7 +17,7 @@ export type DetectionClass =
   | 'goal'
   | 'referee'
   | 'ai'
-  // Foul model (fouldetection.pt), drawn alongside the main detections.
+  // Foul model (foul_detection.pt), drawn alongside the main detections.
   | 'foul'
   | 'fouling_player'
   | 'victim'

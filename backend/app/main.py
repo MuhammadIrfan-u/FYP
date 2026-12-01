@@ -121,7 +121,7 @@ except Exception as e:  # noqa: BLE001
     MODEL_LOADED = False
     MODEL_CLASSES = dict(model_config.FALLBACK_CLASS_NAMES)
 
-# Foul model (fouldetection.pt): a second detector run alongside the main one.
+# Foul model (foul_detection.pt): a second detector run alongside the main one.
 # Optional - without the file the app works as before, just with no fouls.
 print(f"Loading foul model from: {FOUL_MODEL_PATH} (imgsz {FOUL_INFER_IMGSZ})")
 try:

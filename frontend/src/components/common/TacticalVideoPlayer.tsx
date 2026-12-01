@@ -519,7 +519,7 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
           badge: 'bg-[#3CB4FA] text-white',
           name: 'Referee',
         };
-      // Foul model (fouldetection.pt): crimson foul, orange-red fouler, amber victim.
+      // Foul model (foul_detection.pt): crimson foul, orange-red fouler, amber victim.
       case 'foul':
         return {
           border: 'border-[#DC143C] border-dashed',

@@ -1,7 +1,7 @@
-"""Foul detection from the separate foul YOLO model (``fouldetection.pt``).
+"""Foul detection from the separate foul YOLO model (``foul_detection.pt``).
 
-The foul model is a 5-epoch YOLOv8n that looks at one frame at a time, with three
-classes:
+The foul model is a yolo26m (60 epochs, imgsz 640) that looks at one frame at a
+time, with three classes:
 
 * ``foul`` - the contact itself (usually a box around both players),
 * ``fouling_player`` - the player committing the foul,
@@ -46,8 +46,8 @@ so evidence also has to pass precision filters before it opens or extends a cand
 Detections use the same percent coordinates as everything else
 (``{class, confidence, x, y, w, h}``, top-left origin).
 
-**Ball-centred crop.** Fouls happen around the ball and the foul model is a 640 px
-YOLOv8n, so it runs on a square crop around the ball (:func:`ball_foul_crop_box`)
+**Ball-centred crop.** Fouls happen around the ball and the foul model was
+trained at 640 px, so it runs on a square crop around the ball (:func:`ball_foul_crop_box`)
 rather than on the whole frame: players are seen at a higher resolution and
 off-the-ball areas never produce boxes. The anchor is the ball, else the
 ``player with ball``, else the last ball/carrier seen within 1.5 s

@@ -161,8 +161,8 @@ def is_official(cls_name: str) -> bool:
 
 
 # --- foul detection model ----------------------------------------------------
-# A second, separate YOLOv8n detector (``fouldetection.pt``, trained 5 epochs at
-# 640) that runs alongside the main model. Its classes are kept apart from the
+# A second, separate yolo26m detector (``foul_detection.pt``, trained 60 epochs at
+# imgsz 640) that runs alongside the main model. Its classes are kept apart from the
 # main model's on purpose: they are never players, officials, balls or goals, so
 # foul boxes can never reach team clustering, possession, passes or goals.
 
@@ -173,7 +173,7 @@ VICTIM_CLASS = "victim"
 FOUL_CLASSES: tuple[str, ...] = (FOUL_CLASS, FOULING_PLAYER_CLASS, VICTIM_CLASS)
 """Classes of the foul model (ids 0, 1, 2)."""
 
-DEFAULT_FOUL_MODEL_FILENAME = "fouldetection.pt"
+DEFAULT_FOUL_MODEL_FILENAME = "foul_detection.pt"
 FOUL_MODEL_FILENAME: str = (
     Path(os.environ.get("YOLO_FOUL_MODEL_FILENAME", "").strip()).name
     or DEFAULT_FOUL_MODEL_FILENAME

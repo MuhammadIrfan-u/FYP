@@ -86,7 +86,7 @@ interface FootballContextType {
   classConfidences: Record<string, number>;
   setClassConfidences: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   updateClassConfidence: (cls: string, val: number) => void;
-  /** Run the separate foul model (fouldetection.pt) during analysis. */
+  /** Run the separate foul model (foul_detection.pt) during analysis. */
   detectFouls: boolean;
   setDetectFouls: (val: boolean) => void;
   activeBackgroundJob: BackgroundAnnotationJob | null;

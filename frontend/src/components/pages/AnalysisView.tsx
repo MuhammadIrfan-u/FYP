@@ -1532,7 +1532,7 @@ export const AnalysisView: React.FC = () => {
                 )}
               </div>
 
-              {/* Fouls (from the separate foul model, fouldetection.pt) */}
+              {/* Fouls (from the separate foul model, foul_detection.pt) */}
               <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl p-4 shadow-2xs space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-[#242424] flex items-center gap-2">

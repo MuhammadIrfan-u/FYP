@@ -41,7 +41,7 @@ CLASS_COLORS: dict[str, tuple[int, int, int]] = {
     # possession and passes; drawn only so you can see that happening.
     "referee": (60, 180, 250),  # Sky blue
     "assistant_referee": (120, 200, 250),  # Pale blue
-    # Foul model (fouldetection.pt), drawn on top of the main detections.
+    # Foul model (foul_detection.pt), drawn on top of the main detections.
     model_config.FOUL_CLASS: (60, 20, 220),  # Crimson
     model_config.FOULING_PLAYER_CLASS: (0, 69, 255),  # Orange-red
     model_config.VICTIM_CLASS: (0, 170, 255),  # Amber
