@@ -5,7 +5,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
-load_dotenv(ROOT / ".env")          # GEMINI_API_KEY etc.
+load_dotenv(ROOT.parent / ".env.local")   # backend/.env.local -> GEMINI_API_KEY etc.
 
 # Quieter Hugging Face / transformers console output (progress bars, symlink notice).
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
@@ -13,9 +13,9 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 
 # ---- Corpus -----------------------------------------------------------------
-PDF_DIR = ROOT                      # folder that holds the research-paper PDFs
+PDF_DIR = ROOT / "knowledge_Base"   # folder that holds the passing / receiving coaching PDFs
 CHROMA_DIR = ROOT / "chroma_db"     # persisted vector DB
-COLLECTION = "research_papers"
+COLLECTION = "passing_drills"
 
 # ---- Chunking ---------------------------------------------------------------
 # ~1000 characters is roughly 200-250 tokens: small enough to be topically

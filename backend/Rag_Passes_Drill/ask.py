@@ -1,7 +1,7 @@
 """ask.py - command-line interface: retrieve & answer with page references.
 
 Usage:
-    python ask.py "What attacks target LLM agents' memory?"
+    python ask.py "How should a player receive the ball on the back foot?"
     python ask.py                       # interactive mode
     python ask.py -k 8 --debug "..."    # show retrieved chunks
 """
@@ -36,7 +36,7 @@ def show(question: str, k: int, threshold: float, debug: bool, extractive: bool)
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Ask questions about the indexed research papers.")
+    ap = argparse.ArgumentParser(description="Ask questions about the indexed passing-drill documents.")
     ap.add_argument("question", nargs="*", help="question (omit for interactive mode)")
     ap.add_argument("-k", type=int, default=config.TOP_K, help="number of chunks to retrieve")
     ap.add_argument("--threshold", type=float, default=config.SIMILARITY_THRESHOLD)
@@ -47,7 +47,7 @@ def main() -> None:
     if args.question:
         show(" ".join(args.question), args.k, args.threshold, args.debug, args.extractive)
         return
-    print("Ask about the papers (empty line to quit).")
+    print("Ask about passing & receiving drills (empty line to quit).")
     while True:
         try:
             q = input("\n> ").strip()

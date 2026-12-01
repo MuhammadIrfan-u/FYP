@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Film,
   FileVideo,
+  Lightbulb,
   Play,
   RefreshCw,
   Share2,
@@ -353,6 +354,21 @@ export const PassesView: React.FC = () => {
               {currentJob?.status === 'completed' ? 'Total passes' : 'Passes so far'}
             </div>
             <div className="text-3xl font-black text-[#1D4ED8] leading-none">{currentJob?.total_passes ?? 0}</div>
+          </div>
+        </div>
+      )}
+
+      {currentJob?.status === 'completed' && currentJob.drill_feedback?.feedback && (
+        <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0] flex items-start gap-3">
+          <Lightbulb className="w-5 h-5 shrink-0 text-[#16A34A] mt-0.5" />
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-[#166534]">Coach feedback</div>
+            <p className="text-sm font-semibold text-[#14532D]">{currentJob.drill_feedback.feedback}</p>
+            {currentJob.drill_feedback.sources.length > 0 && (
+              <p className="text-[11px] text-[#4D7C0F] mt-1 break-words">
+                Based on: {currentJob.drill_feedback.sources.join(' · ')}
+              </p>
+            )}
           </div>
         </div>
       )}

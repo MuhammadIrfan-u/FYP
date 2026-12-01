@@ -1,7 +1,7 @@
 """ingest.py - parse the PDFs, chunk them per page, embed the chunks and persist a ChromaDB index.
 
 Usage:
-    python ingest.py                 # index every PDF in the project folder
+    python ingest.py                 # index every PDF in knowledge_Base/
     python ingest.py --rebuild       # drop the existing collection first
 """
 from __future__ import annotations

@@ -297,6 +297,16 @@ export interface PassEvent {
   to_pitch?: [number, number];
 }
 
+/** Short coaching feedback for a passes drill (backend/Rag_Passes_Drill/drill_feedback.py). */
+export interface DrillFeedback {
+  feedback: string;
+  stats: Record<string, string | number | null>;
+  /** Knowledge-base pages the feedback was grounded on, e.g. "file.pdf, p. 2". */
+  sources: string[];
+  /** Gemini model that produced it; null when no LLM call was needed (0 passes). */
+  model: string | null;
+}
+
 export interface MatchLogUrls {
   players_csv: string;
   ball_csv: string;
@@ -340,6 +350,8 @@ export interface BackgroundAnnotationJob {
   total_passes?: number;
   /** Started from the Passes tab: no team classification or match analytics. */
   passes_only?: boolean;
+  /** Passes tab: 10-15 word coaching feedback (RAG over passing-drill documents + Gemini). */
+  drill_feedback?: DrillFeedback | null;
   logs?: MatchLogUrls | null;
   resolution?: string;
   output_resolution?: string;

@@ -1301,8 +1301,20 @@ def run_chunked_annotation_worker(
             if not concat_ok and chunk_files[0].exists():
                 shutil.copy(chunk_files[0], full_video_file)
 
+        # Passes tab: RAG (passing-drill documents) + Gemini -> short coaching feedback.
+        drill_feedback = None
+        if passes_only:
+            from app.services.drill_feedback import generate_drill_feedback
+
+            drill_feedback = generate_drill_feedback(
+                pass_detector.passes, frame_idx / fps if fps else 0.0
+            )
+            if drill_feedback is not None:
+                _write_json(output_dir / "drill_feedback.json", drill_feedback)
+
         with JOBS_LOCK:
             if job_id in JOBS:
+                JOBS[job_id]["drill_feedback"] = drill_feedback
                 JOBS[job_id]["status"] = "completed"
                 JOBS[job_id]["progress_percent"] = 100.0
                 JOBS[job_id]["full_video_url"] = (
@@ -1374,6 +1386,8 @@ def create_annotation_job(
         "match_stats": None,
         "total_passes": 0,
         "passes_only": passes_only,
+        # Passes tab: 10-15 word RAG + Gemini feedback, set when the job completes.
+        "drill_feedback": None,
         # Which video is actually being analysed, and whether it is a stand-in
         # for one that could not be found.
         "source_video": video_source_path.name if video_source_path else None,
