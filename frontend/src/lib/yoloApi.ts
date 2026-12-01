@@ -7,6 +7,10 @@ import type {
   CalibrationResult,
   DetectionBox,
   DetectionClass,
+  FoulEvent,
+  FoulSummary,
+  GoalLandmarksData,
+  GoalPointId,
   MatchStats,
   MergeJob,
   PitchLandmark,
@@ -14,6 +18,7 @@ import type {
   PossessionState,
   PossessionSummary,
   TacticalHeatmaps,
+  TeamScore,
 } from '@/types/football';
 
 export const YOLO_API_BASE = process.env.NEXT_PUBLIC_YOLO_API_URL || 'http://127.0.0.1:8000';
@@ -44,6 +49,8 @@ export interface YOLODetectionItem {
   jersey_color_name?: string | null;
   track_id?: number | null;
   has_ball?: boolean;
+  /** "foul_model" for boxes from the separate foul model. */
+  source?: string;
 }
 
 /** Map an API detection (snake_case) to the UI DetectionBox (camelCase). */
@@ -81,6 +88,15 @@ export interface YOLOFrameAnalysisResult {
   inference_time_ms: number;
   session_id?: string | null;
   possession?: PossessionState;
+  /**
+   * Foul-model boxes (foul / fouling_player / victim) that passed the foul filters
+   * (size, two players), separate from `detections`. Noise boxes are left out.
+   */
+  foul_detections?: YOLODetectionItem[];
+  /** Foul-model boxes before filtering. */
+  foul_raw_count?: number;
+  /** False when the foul model is missing or detect_fouls was off. */
+  fouls_enabled?: boolean;
 }
 
 export interface YOLOVideoUploadResult {
@@ -98,6 +114,7 @@ export interface YOLOVideoUploadResult {
 export type YOLOTimeline = Record<string, {
   timestamp: number;
   detections: YOLODetectionItem[];
+  foul_detections?: YOLODetectionItem[];
   counts: Record<string, number>;
   possession?: PossessionState;
 }>;
@@ -115,6 +132,7 @@ export interface YOLOVideoAnalysisResult {
   sample_fps?: number;
   frame_step?: number;
   possession_summary?: PossessionSummary;
+  fouls_enabled?: boolean;
 }
 
 export async function checkYOLOStatus(): Promise<{
@@ -122,6 +140,9 @@ export async function checkYOLOStatus(): Promise<{
   model_file?: string;
   format?: string;
   classes?: Record<string, string>;
+  foulModelLoaded?: boolean;
+  foulModelFile?: string;
+  foulClasses?: Record<string, string>;
   error?: string;
 }> {
   try {
@@ -137,6 +158,9 @@ export async function checkYOLOStatus(): Promise<{
       model_file: data.model_file || 'best_5.onnx',
       format: data.format || 'onnx',
       classes: data.classes,
+      foulModelLoaded: data.foul_model_loaded ?? false,
+      foulModelFile: data.foul_model_filename,
+      foulClasses: data.foul_classes,
     };
   } catch (err) {
     return {
@@ -153,6 +177,10 @@ export interface FrameSessionOptions {
   timestamp?: number;
   /** Clear the session's tracker before processing this frame. */
   resetSession?: boolean;
+  /** Backend filename of the video, so its marked goal landmarks are used. */
+  videoFilename?: string;
+  /** Run the foul model on this frame too (default true on the backend). */
+  detectFouls?: boolean;
 }
 
 export async function analyzeFrameWithYOLO(
@@ -174,6 +202,12 @@ export async function analyzeFrameWithYOLO(
   }
   if (session?.timestamp !== undefined && Number.isFinite(session.timestamp)) {
     bodyPayload.timestamp = session.timestamp;
+  }
+  if (session?.videoFilename) {
+    bodyPayload.video_filename = session.videoFilename;
+  }
+  if (session?.detectFouls !== undefined) {
+    bodyPayload.detect_fouls = session.detectFouls;
   }
 
   const res = await fetch(`${YOLO_API_BASE}/api/analyze-frame`, {
@@ -230,7 +264,8 @@ export async function analyzeVideoWithYOLO(
   fileOrFilename: File | string,
   sampleFps: number = 10.0,
   confidenceThreshold: number = 0.25,
-  classConfidences?: Record<string, number>
+  classConfidences?: Record<string, number>,
+  detectFouls?: boolean
 ): Promise<YOLOVideoAnalysisResult> {
   const formData = new FormData();
   if (typeof fileOrFilename === 'string') {
@@ -242,6 +277,9 @@ export async function analyzeVideoWithYOLO(
   formData.append('confidence_threshold', confidenceThreshold.toString());
   if (classConfidences) {
     formData.append('class_confidences', JSON.stringify(classConfidences));
+  }
+  if (detectFouls !== undefined) {
+    formData.append('detect_fouls', detectFouls.toString());
   }
 
   const res = await fetch(`${YOLO_API_BASE}/api/analyze-video`, {
@@ -276,11 +314,16 @@ export interface AnnotatedChunk {
     total_losses: number;
     total_passes: number;
     events: PossessionSummary['events'];
+    fouls?: TeamScore;
   };
   match_events?: MatchStats['events'];
   /** Passes between players completed in this 5s chunk (team-agnostic). */
   passes?: number;
   pass_events?: PassEvent[];
+  /** Fouls confirmed in this chunk, and raw foul-model box counts. */
+  fouls?: number;
+  foul_events?: FoulEvent[];
+  foul_counts?: Record<string, number>;
 }
 
 export interface PassEvent {
@@ -335,11 +378,19 @@ export interface BackgroundAnnotationJob {
   possession_summary?: PossessionSummary | null;
   /** True when a landmark (homography) calibration was applied. */
   calibrated?: boolean;
+  /** Goals the user marked for this video (0 = goals detected automatically). */
+  goals_marked?: number;
+  goal_detection_mode?: 'landmarks' | 'auto';
   match_stats?: MatchStats | null;
   /** Running total of passes across completed 5s chunks (no double counting). */
   total_passes?: number;
   /** Started from the Passes tab: no team classification or match analytics. */
   passes_only?: boolean;
+  /** Foul model runs on this job (needs the model file and team tracking). */
+  detect_fouls?: boolean;
+  foul_class_confidences?: Record<string, number> | null;
+  /** Running foul summary (also in possession_summary.fouls). */
+  fouls?: FoulSummary | null;
   logs?: MatchLogUrls | null;
   resolution?: string;
   output_resolution?: string;
@@ -384,6 +435,8 @@ export async function startBackgroundAnnotation(options: {
   maxDuration?: number;
   /** Pass counting only: skips team classification and possession analytics. */
   passesOnly?: boolean;
+  /** Run the foul model too (ignored with passesOnly or without the model). */
+  detectFouls?: boolean;
 }): Promise<{
   success: boolean;
   job_id: string;
@@ -391,6 +444,8 @@ export async function startBackgroundAnnotation(options: {
   chunk_duration: number;
   class_confidences: Record<string, number>;
   infer_fps?: number;
+  detect_fouls?: boolean;
+  foul_model_loaded?: boolean;
   message: string;
 }> {
   const formData = new FormData();
@@ -403,6 +458,9 @@ export async function startBackgroundAnnotation(options: {
   formData.append('infer_fps', (options.inferFps ?? 15.0).toString());
   if (options.requireCalibration) formData.append('require_calibration', 'true');
   if (options.passesOnly) formData.append('passes_only', 'true');
+  if (options.detectFouls !== undefined) {
+    formData.append('detect_fouls', options.detectFouls.toString());
+  }
   if (options.maxDuration && options.maxDuration > 0) {
     formData.append('max_duration', options.maxDuration.toString());
   }
@@ -548,6 +606,73 @@ export async function getSavedHomography(videoFilename: string): Promise<Calibra
   } catch {
     return null;
   }
+}
+
+/* ---------- Goal landmarks (goal detection uses only these) ---------- */
+
+export async function getGoalLandmarkPoints(): Promise<{
+  points: { id: GoalPointId; label: string }[];
+  max_goals: number;
+}> {
+  const res = await fetch(`${YOLO_API_BASE}/api/goal-landmarks/points`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`Goal landmark points failed (${res.status})`);
+  return await res.json();
+}
+
+export async function getGoalLandmarks(videoFilename: string): Promise<GoalLandmarksData | null> {
+  try {
+    const res = await fetch(
+      `${YOLO_API_BASE}/api/goal-landmarks?video_filename=${encodeURIComponent(videoFilename)}`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function saveGoalLandmarks(payload: {
+  videoFilename: string;
+  imageWidth: number;
+  imageHeight: number;
+  goals: {
+    id: string;
+    side: 'left' | 'right' | null;
+    label: string;
+    /** Clicked points in pixels of the frame image. */
+    points: { id: GoalPointId; x: number; y: number }[];
+  }[];
+}): Promise<GoalLandmarksData> {
+  const res = await fetch(`${YOLO_API_BASE}/api/goal-landmarks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      video_filename: payload.videoFilename,
+      image_width: payload.imageWidth,
+      image_height: payload.imageHeight,
+      goals: payload.goals,
+    }),
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = (await res.json()).detail;
+    } catch {
+      detail = await res.text();
+    }
+    throw new Error(detail || `Saving goal landmarks failed (${res.status})`);
+  }
+  return await res.json();
+}
+
+export async function deleteGoalLandmarks(videoFilename: string): Promise<void> {
+  await fetch(
+    `${YOLO_API_BASE}/api/goal-landmarks?video_filename=${encodeURIComponent(videoFilename)}`,
+    { method: 'DELETE' }
+  );
 }
 
 export interface SyncVideosPayload {

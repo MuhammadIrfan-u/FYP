@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from app import model_config
+from app.services.foul_detection import FoulAnchorMemory
 from app.services.pass_detection import PassDetector
 from app.services.team_possession import TeamPossessionTracker, hex_to_bgr
 
@@ -40,6 +41,15 @@ CLASS_COLORS: dict[str, tuple[int, int, int]] = {
     # possession and passes; drawn only so you can see that happening.
     "referee": (60, 180, 250),  # Sky blue
     "assistant_referee": (120, 200, 250),  # Pale blue
+    # Foul model (foul_detection.pt), drawn on top of the main detections.
+    model_config.FOUL_CLASS: (60, 20, 220),  # Crimson
+    model_config.FOULING_PLAYER_CLASS: (0, 69, 255),  # Orange-red
+    model_config.VICTIM_CLASS: (0, 170, 255),  # Amber
+}
+FOUL_LABELS: dict[str, str] = {
+    model_config.FOUL_CLASS: "FOUL",
+    model_config.FOULING_PLAYER_CLASS: "FOULER",
+    model_config.VICTIM_CLASS: "FOULED",
 }
 DEFAULT_COLOR = (200, 200, 200)
 CARRIER_GOLD = (0, 200, 255)  # BGR gold
@@ -74,11 +84,14 @@ def draw_hud_header(
     chunk_info = (
         f"5s CHUNK {chunk_idx + 1}/{total_chunks} [{start_sec:.1f}s - {end_sec:.1f}s]"
     )
+    refs = counts.get("referee", 0) + counts.get("assistant_referee", 0)
     stats_info = (
         f"Players: {counts.get('player', 0)} | "
         f"Ball: {counts.get('football', 0)} | "
         f"Goals: {counts.get('football goal', 0)} | "
-        f"Refs: {counts.get('referee', 0) + counts.get('assistant_referee', 0)}"
+        f"Ball-carrier: {counts.get(model_config.CARRIER_CLASS, 0)}"
+        # Officials only exist with the improve_model_best.pt fallback.
+        + (f" | Refs: {refs}" if refs else "")
     )
 
     font_scale = max(0.4, w / 2200.0)
@@ -174,6 +187,8 @@ def draw_detection_box(
         team_tag = f"T{team_id}" if team_id in (1, 2) else "OTH"
         ball_tag = " BALL" if has_ball else ""
         label_text = f"{team_tag} #{det.get('track_id')}{ball_tag} {int(conf * 100)}%"
+    elif cls_name in FOUL_LABELS:
+        label_text = f"{FOUL_LABELS[cls_name]} {int(conf * 100)}%"
     else:
         label_text = f"{cls_name.capitalize()} {int(conf * 100)}%"
     font_scale = max(0.35, min(0.65, w / 2400.0))
@@ -278,10 +293,35 @@ def draw_possession_hud(
         status_text = "BALL IN TRANSIT"
     else:
         status_text = "NO CARRIER"
+    score = state.get("score") or {}
+    if state.get("goals_enabled") or score.get("team_1") or score.get("team_2"):
+        status_text = (
+            f"GOALS {score.get('team_1', 0)}-{score.get('team_2', 0)}   {status_text}"
+        )
     small = font_scale * 0.9
     (st_w, _), _ = cv2.getTextSize(status_text, cv2.FONT_HERSHEY_SIMPLEX, small, 1)
     ty = y0 + strip_h + 14
     _put(frame, status_text, (w // 2 - st_w // 2, ty), small, CARRIER_GOLD)
+
+
+def draw_goal_mouths(frame: np.ndarray, mouths: list[Any]) -> None:
+    """Thin outline of each marked goal mouth, with its goal line emphasised."""
+    h, w = frame.shape[:2]
+
+    def px(p):
+        return round(p[0] / 100.0 * w), round(p[1] / 100.0 * h)
+
+    for m in mouths:
+        pts = np.array([px(p) for p in m.polygon()], dtype=np.int32)
+        cv2.polylines(frame, [pts], True, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.line(
+            frame,
+            px(m.post_left_bottom),
+            px(m.post_right_bottom),
+            CARRIER_GOLD,
+            2,
+            cv2.LINE_AA,
+        )
 
 
 def draw_possession_banner(
@@ -444,8 +484,38 @@ def concatenate_chunks_ffmpeg(
 
 MAX_OUTPUT_WIDTH = 1920
 TEAM_FALLBACK_BGR = {1: (235, 160, 40), 2: (40, 60, 230)}
-EVENT_BANNER_STYLE = {
+EVENT_PRIORITY: dict[str, int] = {"goal": 0, "foul": 1}
+"""Banner priority (lower wins; every other event is 2)."""
+
+
+def banner_rank(event: dict[str, Any] | None) -> int:
+    if not event:
+        return 99
+    return EVENT_PRIORITY.get(str(event.get("type")), 2)
+
+
+def should_replace_banner(
+    current: dict[str, Any] | None,
+    elapsed_frames: int,
+    banner_frames: int,
+    new: dict[str, Any] | None,
+) -> bool:
+    """Whether ``new`` may take over the banner slot.
+
+    An expired (or empty) slot always can. A banner that is still showing is only
+    replaced by an event of the same or higher priority, so a foul (or pass) never
+    overwrites a goal banner that is still on screen.
+    """
+    if not new:
+        return False
+    if current is None or elapsed_frames >= banner_frames:
+        return True
+    return banner_rank(new) <= banner_rank(current)
+
+
+EVENT_STYLES = EVENT_BANNER_STYLE = {
     "goal": ("GOAL!", (0, 190, 255)),
+    "foul": ("FOUL!", (40, 40, 235)),
     "pass": ("PASS", NOT_LOST_GREEN),
     "interception": ("INTERCEPTION", LOST_RED),
     "tackle": ("BALL WON", LOST_RED),
@@ -601,8 +671,9 @@ def draw_scoreboard(
     analytics_state: dict[str, Any] | None,
     teams_state: dict[int, Any],
     top_offset: int,
+    show_fouls: bool = False,
 ) -> None:
-    """Score + possession % + passes under the possession strip."""
+    """Score + possession % + passes (+ fouls) under the possession strip."""
     if not analytics_state:
         return
     _h, w = frame.shape[:2]
@@ -614,6 +685,10 @@ def draw_scoreboard(
         f"POSS {pct.get('team_1', 0):.0f}% / {pct.get('team_2', 0):.0f}%   |   "
         f"PASSES {passes.get('team_1', 0)} / {passes.get('team_2', 0)}"
     )
+    if show_fouls:
+        fouls = analytics_state.get("fouls", {})
+        text += f"   |   FOULS {fouls.get('team_1', 0)} / {fouls.get('team_2', 0)}"
+
     scale = max(0.45, w / 2400.0)
     (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
     x1, y1 = w // 2 - tw // 2 - 12, top_offset + 22
@@ -840,6 +915,8 @@ def chunk_possession(
         "total_losses": summary["total_losses"],
         "total_passes": summary["total_passes"],
         "events": events,
+        "score": summary["goals"]["score"],
+        "fouls": summary["fouls"]["fouls"],
     }
 
 
@@ -906,8 +983,19 @@ def run_chunked_annotation_worker(
     max_duration_sec: float | None = None,
     passes_only: bool = False,
     remote_video_url: str | None = None,
+    goal_mouths: list[Any] | None = None,
+    foul_detect_fn: Any = None,
 ) -> None:
     """Worker function executing in a background thread to annotate 5s chunks progressively.
+
+    ``foul_detect_fn(frame, detections, anchor_pct) -> list[dict]`` runs the separate
+    foul model on the same inferred frames, on a crop around the ball found in this
+    frame's main ``detections`` (else ``anchor_pct``, the last ball/carrier position
+    seen within 1.5 s) (``None`` = no foul detection). Its boxes are kept out of the main
+    detections, so off-pitch filtering, passes and goals never see them.
+
+    ``goal_mouths`` are the user's goal landmarks (``goal_landmarks.GoalMouth``); goals
+    are detected only from them, in calibrated and uncalibrated runs alike.
 
     ``passes_only`` (Passes tab): no team / jersey-colour classification, no possession
     or match analytics. Only detection boxes, pass counting and 2D pass lines.
@@ -992,10 +1080,14 @@ def run_chunked_annotation_worker(
 
         effective_infer_fps = max(0.5, min(float(infer_fps or 15.0), fps))
         infer_interval = max(1, round(fps / effective_infer_fps))
+        goal_roi_interval = max(1, round(fps / min(15.0, fps)))
         min_conf = min([confidence_threshold, *class_confidences.values()])
-        tracker = None if passes_only else TeamPossessionTracker()
+        tracker = (
+            None if passes_only else TeamPossessionTracker(goal_mouths=goal_mouths)
+        )
         # Team-agnostic pass counter, shared across chunks so boundary passes count once.
         pass_detector = PassDetector(sample_fps=fps / infer_interval)
+        foul_anchor = FoulAnchorMemory()
         total_passes = 0
         last_pass_event: dict[str, Any] | None = None
         last_pass_frame = 0
@@ -1006,6 +1098,16 @@ def run_chunked_annotation_worker(
         banner_is_analytics = False
         banner_start_frame = 0
         banner_frames = max(1, round(fps * BANNER_DURATION_SEC))
+
+        def offer_banner(event: dict[str, Any] | None, is_analytics: bool) -> None:
+            """Show ``event`` unless a higher-priority banner is still on screen."""
+            nonlocal banner_event, banner_is_analytics, banner_start_frame
+            if should_replace_banner(
+                banner_event, frame_idx - banner_start_frame, banner_frames, event
+            ):
+                banner_event = event
+                banner_is_analytics = is_analytics
+                banner_start_frame = frame_idx
 
         with JOBS_LOCK:
             if job_id in JOBS:
@@ -1029,12 +1131,17 @@ def run_chunked_annotation_worker(
             chunk_class_counts: dict[str, int] = model_config.empty_class_counts()
             chunk_total_detections = 0
             chunk_pass_events: list[dict[str, Any]] = []
+            chunk_foul_events: list[dict[str, Any]] = []
+            chunk_foul_counts: dict[str, int] = dict.fromkeys(
+                model_config.FOUL_CLASSES, 0
+            )
             chunk_start_sec = frame_idx / fps
             chunk_output_file = output_dir / f"chunk_{chunk_idx}.mp4"
             encoder: StreamingChunkEncoder | None = None
 
             frames_in_this_chunk = 0
             latest_parsed: dict[str, Any] = {"detections": [], "class_counts": {}}
+            latest_fouls: list[dict[str, Any]] = []
             chunk_event_start = tracker.event_counter if tracker else 0
             chunk_match_event_start = analytics.event_counter if analytics else 0
 
@@ -1064,6 +1171,29 @@ def run_chunked_annotation_worker(
                         logger.warning(f"Model inference exception: {model_err}")
                         latest_parsed = {"detections": [], "class_counts": {}}
 
+                    frame_foul_dets: list[dict[str, Any]] | None = None
+                    if foul_detect_fn is not None and not passes_only:
+                        try:
+                            main_dets = latest_parsed.get("detections", [])
+                            frame_foul_dets = (
+                                foul_detect_fn(
+                                    frame, main_dets, foul_anchor.recent(timestamp)
+                                )
+                                or []
+                            )
+                            foul_anchor.remember(main_dets, timestamp)
+                        except Exception as foul_err:  # noqa: BLE001
+                            logger.warning(f"Foul model exception: {foul_err}")
+                            frame_foul_dets = []
+                        # Only boxes that pass the foul filters are drawn (set
+                        # after tracking below); raw boxes are just counted.
+                        latest_fouls = []
+                        for d in frame_foul_dets:
+                            cls_name = str(d.get("class", ""))
+                            chunk_foul_counts[cls_name] = (
+                                chunk_foul_counts.get(cls_name, 0) + 1
+                            )
+
                     try:
                         pass_event = pass_detector.process(
                             latest_parsed.get("detections", []),
@@ -1079,17 +1209,27 @@ def run_chunked_annotation_worker(
                     except Exception as pass_err:  # noqa: BLE001
                         logger.warning(f"Pass detection exception: {pass_err}")
 
+                    frame_goal_event: dict[str, Any] | None = None
+                    frame_foul_event: dict[str, Any] | None = None
                     if not passes_only:
                         try:
                             latest_state = tracker.process_frame(
                                 frame,
                                 latest_parsed.get("detections", []),
                                 timestamp=timestamp,
+                                foul_detections=frame_foul_dets,
                             )
-                            if analytics is None and latest_state.get("event"):
-                                banner_event = latest_state["event"]
-                                banner_is_analytics = False
-                                banner_start_frame = frame_idx
+                            frame_goal_event = latest_state.get("goal_event")
+                            frame_foul_event = latest_state.get("foul_event")
+                            if frame_foul_dets is not None:
+                                latest_fouls = list(tracker.foul_detector.last_overlay)
+                            if frame_foul_event:
+                                chunk_foul_events.append(frame_foul_event)
+                            if analytics is None:
+                                # Uncalibrated run: goal > foul > possession change.
+                                offer_banner(frame_goal_event, True)
+                                offer_banner(frame_foul_event, True)
+                                offer_banner(latest_state.get("event"), False)
                         except Exception as track_err:  # noqa: BLE001
                             logger.warning(
                                 f"Possession tracking exception: {track_err}"
@@ -1103,16 +1243,13 @@ def run_chunked_annotation_worker(
                                 frame_index=frame_idx,
                                 image_width=width,
                                 image_height=height,
+                                goal_event=frame_goal_event,
+                                foul_event=frame_foul_event,
                             )
                             evts = analytics_state.get("events") or []
                             if evts:
-                                # Goals take priority over other banners.
-                                evts = sorted(
-                                    evts, key=lambda e: e.get("type") != "goal"
-                                )
-                                banner_event = evts[0]
-                                banner_is_analytics = True
-                                banner_start_frame = frame_idx
+                                # Goals, then fouls, take priority over other banners.
+                                offer_banner(min(evts, key=banner_rank), True)
                             # Carrier highlight follows the analytics carrier.
                             carrier_id = (analytics_state.get("carrier") or {}).get(
                                 "track_id"
@@ -1127,12 +1264,51 @@ def run_chunked_annotation_worker(
                     for k, v in counts.items():
                         chunk_class_counts[k] = chunk_class_counts.get(k, 0) + v
                     chunk_total_detections += len(latest_parsed.get("detections", []))
+                elif (
+                    not passes_only
+                    and tracker is not None
+                    and tracker.goal_detector.roi_step_useful()
+                    and infer_interval > goal_roi_interval
+                    and (frames_in_this_chunk % goal_roi_interval == 0)
+                ):
+                    timestamp = round(frame_idx / fps, 3)
+                    try:
+                        roi_goal_event = tracker.process_goal_roi_frame(
+                            frame,
+                            latest_parsed.get("detections", []),
+                            timestamp=timestamp,
+                        )
+                        if roi_goal_event is not None:
+                            if latest_state is not None:
+                                latest_state["score"] = dict(
+                                    tracker.goal_detector.score_dict()
+                                )
+                                latest_state["goal_event"] = roi_goal_event
+                            if analytics is not None:
+                                applied = analytics._apply_goal(
+                                    roi_goal_event, timestamp, analytics.ball_xy
+                                )
+                                if applied is not None:
+                                    if analytics_state is not None:
+                                        analytics_state["score"] = {
+                                            "team_1": analytics.score[1],
+                                            "team_2": analytics.score[2],
+                                        }
+                                    offer_banner(applied, True)
+                            else:
+                                offer_banner(roi_goal_event, True)
+                    except Exception as roi_err:  # noqa: BLE001
+                        logger.warning(f"Goal ROI step exception: {roi_err}")
 
                 detections = latest_parsed.get("detections", [])
                 counts = latest_parsed.get("class_counts", {})
 
                 if burn_boxes:
+                    if tracker is not None and tracker.goal_detector.enabled:
+                        draw_goal_mouths(frame, tracker.goal_detector.goal_mouths)
                     for det in detections:
+                        draw_detection_box(frame, det)
+                    for det in latest_fouls:
                         draw_detection_box(frame, det)
 
                     if passes_only:
@@ -1190,7 +1366,11 @@ def run_chunked_annotation_worker(
                         if analytics is not None:
                             strip_h = max(26, int(height * 0.05))
                             draw_scoreboard(
-                                frame, analytics_state, teams_state, header_h + strip_h
+                                frame,
+                                analytics_state,
+                                teams_state,
+                                header_h + strip_h,
+                                show_fouls=foul_detect_fn is not None,
                             )
                             draw_minimap(
                                 frame,
@@ -1255,6 +1435,9 @@ def run_chunked_annotation_worker(
                     ),
                     "passes": len(chunk_pass_events),
                     "pass_events": chunk_pass_events,
+                    "fouls": len(chunk_foul_events),
+                    "foul_events": chunk_foul_events,
+                    "foul_counts": chunk_foul_counts,
                 }
                 total_passes += len(chunk_pass_events)
                 if analytics is not None:
@@ -1272,6 +1455,8 @@ def run_chunked_annotation_worker(
                             JOBS[job_id]["match_stats"] = match_stats
                         JOBS[job_id]["chunks"].append(chunk_info)
                         JOBS[job_id]["total_passes"] = total_passes
+                        if tracker is not None:
+                            JOBS[job_id]["fouls"] = tracker.foul_detector.summary()
                         JOBS[job_id]["completed_chunks"] = len(JOBS[job_id]["chunks"])
                         JOBS[job_id]["progress_percent"] = round(
                             (JOBS[job_id]["completed_chunks"] / max(1, total_chunks))
@@ -1341,6 +1526,9 @@ def create_annotation_job(
     pitch_mapper: Any = None,
     max_duration_sec: float | None = None,
     passes_only: bool = False,
+    goal_mouths: list[Any] | None = None,
+    foul_detect_fn: Any = None,
+    foul_class_confidences: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Initializes and launches a background chunked video annotation job.
 
@@ -1371,6 +1559,11 @@ def create_annotation_job(
         "infer_interval_frames": None,
         "possession_summary": None,
         "calibrated": pitch_mapper is not None,
+        "goals_marked": len(goal_mouths or []),
+        "goal_detection_mode": "landmarks" if goal_mouths else "auto",
+        "detect_fouls": foul_detect_fn is not None,
+        "foul_class_confidences": foul_class_confidences,
+        "fouls": None,
         "match_stats": None,
         "total_passes": 0,
         "passes_only": passes_only,
@@ -1405,9 +1598,11 @@ def create_annotation_job(
             "infer_fps": infer_fps,
             "detect_fn": detect_fn,
             "pitch_mapper": pitch_mapper,
+            "goal_mouths": goal_mouths,
             "max_duration_sec": max_duration_sec,
             "passes_only": passes_only,
             "remote_video_url": remote_video_url,
+            "foul_detect_fn": foul_detect_fn,
         },
         daemon=True,
     )

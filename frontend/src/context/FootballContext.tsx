@@ -44,6 +44,8 @@ export interface BackgroundSessionOptions {
   maxDuration?: number;
   /** Backend refuses to start without a saved landmark calibration (default true). */
   requireCalibration?: boolean;
+  /** Run the foul model alongside the main model (defaults to the context setting). */
+  detectFouls?: boolean;
 }
 
 interface FootballContextType {
@@ -84,6 +86,9 @@ interface FootballContextType {
   classConfidences: Record<string, number>;
   setClassConfidences: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   updateClassConfidence: (cls: string, val: number) => void;
+  /** Run the separate foul model (foul_detection.pt) during analysis. */
+  detectFouls: boolean;
+  setDetectFouls: (val: boolean) => void;
   activeBackgroundJob: BackgroundAnnotationJob | null;
   setActiveBackgroundJob: (job: BackgroundAnnotationJob | null) => void;
   analysisMode: 'live' | 'chunked';
@@ -212,7 +217,12 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     'football': 0.30,
     'player': 0.25,
     'player with ball': 0.25,
+    // Foul model classes (sent with the same map; the backend splits it per model).
+    'foul': 0.35,
+    'fouling_player': 0.30,
+    'victim': 0.30,
   });
+  const [detectFouls, setDetectFouls] = useState<boolean>(true);
   const [activeBackgroundJob, setActiveBackgroundJob] = useState<BackgroundAnnotationJob | null>(null);
   const [analysisMode, setAnalysisMode] = useState<'live' | 'chunked'>('chunked');
   const [passesSessionId, setPassesSessionId] = useState<string | null>(null);
@@ -620,6 +630,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         inferFps: options?.inferFps ?? 15.0,
         maxDuration: options?.maxDuration,
         requireCalibration: options?.requireCalibration ?? true,
+        detectFouls: options?.detectFouls ?? detectFouls,
       });
 
       if (res && res.success) {
@@ -823,6 +834,8 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         analysisMode,
         setAnalysisMode,
         startBackgroundSession,
+        detectFouls,
+        setDetectFouls,
         passesSessionId,
         setPassesSessionId,
         passesAutoStart,

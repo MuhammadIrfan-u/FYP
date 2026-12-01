@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   Play,
@@ -16,13 +16,53 @@ import {
 import { useFootball } from '@/context/FootballContext';
 import { FootballPitch } from '@/components/common/FootballPitch';
 import { Modal } from '@/components/common/Modal';
-import { MatchEvent } from '@/types/football';
+import { FoulEvent, MatchAnalyticsEvent, MatchEvent } from '@/types/football';
+
+function clock(t: number): string {
+  const m = Math.floor(t / 60);
+  const sec = Math.floor(t - m * 60);
+  return `${m.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
+}
+
+/** A confirmed foul (pitch analytics or tracker event) as a timeline entry. */
+function foulToMatchEvent(f: FoulEvent | MatchAnalyticsEvent): MatchEvent {
+  const t = f.timestamp ?? 0;
+  const victim = f.victim_player;
+  return {
+    id: `foul-${f.id}`,
+    time: clock(t),
+    type: 'Foul',
+    playerNumber: f.fouling_player ?? 0,
+    playerName: f.team != null ? `Team ${f.team}` : 'Unknown team',
+    team: f.team != null ? `Team ${f.team}` : '—',
+    outcome: victim != null ? `On #${victim}` : 'Foul',
+    details: f.description,
+    timestampSeconds: t,
+  };
+}
 
 export const MatchEventsView: React.FC = () => {
-  const { events, selectedEvent, setSelectedEvent, activeVideo } = useFootball();
+  const { events, selectedEvent, setSelectedEvent, activeVideo, activeBackgroundJob } =
+    useFootball();
   const [filterType, setFilterType] = useState<string>('All');
 
-  const filteredEvents = events.filter((ev) => {
+  // Fouls confirmed by the foul model in the active analysis job.
+  const foulEvents = useMemo<MatchEvent[]>(() => {
+    const job = activeBackgroundJob;
+    const fouls: Array<FoulEvent | MatchAnalyticsEvent> =
+      job?.match_stats?.fouls?.events ?? job?.fouls?.events ?? [];
+    return fouls.map(foulToMatchEvent);
+  }, [activeBackgroundJob]);
+
+  const allEvents = useMemo(
+    () =>
+      foulEvents.length === 0
+        ? events
+        : [...events, ...foulEvents].sort((a, b) => a.timestampSeconds - b.timestampSeconds),
+    [events, foulEvents]
+  );
+
+  const filteredEvents = allEvents.filter((ev) => {
     if (filterType === 'All') return true;
     return ev.type.toLowerCase() === filterType.toLowerCase();
   });
@@ -39,6 +79,8 @@ export const MatchEventsView: React.FC = () => {
         return 'bg-[#7C3AED]/10 text-[#7C3AED] border-[#7C3AED]/20';
       case 'sprint':
         return 'bg-[#0891B2]/10 text-[#0891B2] border-[#0891B2]/20';
+      case 'foul':
+        return 'bg-[#DC143C]/10 text-[#BE123C] border-[#DC143C]/25';
       default:
         return 'bg-[#EEEBE3] text-[#404040] border-[#E8E3D8]';
     }
@@ -59,7 +101,7 @@ export const MatchEventsView: React.FC = () => {
 
         {/* Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          {['All', 'Pass', 'Dribble', 'Shot', 'Sprint', 'Goal'].map((f) => (
+          {['All', 'Pass', 'Dribble', 'Shot', 'Sprint', 'Goal', 'Foul'].map((f) => (
             <button
               key={f}
               onClick={() => setFilterType(f)}
@@ -70,6 +112,7 @@ export const MatchEventsView: React.FC = () => {
               }`}
             >
               {f === 'All' ? 'All Events' : `${f}s`}
+              {f === 'Foul' && foulEvents.length > 0 ? ` ${foulEvents.length}` : ''}
             </button>
           ))}
         </div>
@@ -109,7 +152,9 @@ export const MatchEventsView: React.FC = () => {
 
                   <div>
                     <h5 className="text-xs sm:text-sm font-bold text-[#242424] group-hover:text-[#171717] transition-colors">
-                      Player #{ev.playerNumber} • {ev.playerName}
+                      {ev.type === 'Foul' && !ev.playerNumber
+                        ? `Foul • ${ev.playerName}`
+                        : `Player #${ev.playerNumber} • ${ev.playerName}`}
                     </h5>
                     <p className="text-[11px] text-[#858585] line-clamp-1">
                       {ev.details}
@@ -214,7 +259,9 @@ export const MatchEventsView: React.FC = () => {
                 <div className="text-xs text-white">
                   <span className="font-bold text-[#FBBF24] block">Tactical Context:</span>
                   <p className="text-[#E8E3D8] text-[11px] mt-0.5">
-                    {selectedEvent.details}. Receiver initiated forward separation with 0.8s reaction delta.
+                    {selectedEvent.type === 'Foul'
+                      ? `${selectedEvent.details}. Confirmed by the foul model on consecutive samples.`
+                      : `${selectedEvent.details}. Receiver initiated forward separation with 0.8s reaction delta.`}
                   </p>
                 </div>
               </div>

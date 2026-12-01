@@ -17,7 +17,15 @@ export type DetectionClass =
   | 'goal'
   | 'referee'
   | 'ai'
+  // Foul model (foul_detection.pt), drawn alongside the main detections.
+  | 'foul'
+  | 'fouling_player'
+  | 'victim'
   | string;
+
+/** Classes produced by the separate foul model. */
+export const FOUL_CLASSES = ['foul', 'fouling_player', 'victim'] as const;
+export type FoulClass = (typeof FOUL_CLASSES)[number];
 
 export interface DetectionBox {
   id: string;
@@ -107,6 +115,125 @@ export interface PossessionState {
   total_losses: number;
   total_passes: number;
   teams_ready: boolean;
+  /** Goal confirmed on this frame (from marked landmarks, or detected goal boxes). */
+  goal_event?: GoalEvent | null;
+  score?: TeamScore;
+  /** True whenever goal detection runs (with or without marked landmarks). */
+  goals_enabled?: boolean;
+  goal_detection_mode?: GoalDetectionMode;
+  /** How many goals the user marked (0 = automatic mode). */
+  goals_marked?: number;
+  /** Foul confirmed on this frame by the foul model. */
+  foul_event?: FoulEvent | null;
+  /** Fouls committed per team so far. */
+  fouls?: TeamScore;
+  /** True once the foul model has run for this session. */
+  fouls_enabled?: boolean;
+}
+
+/** Foul from backend/app/services/foul_detection.py. */
+export interface FoulEvent {
+  id: string;
+  type: 'foul';
+  /** Video time the foul was first seen. */
+  timestamp: number | null;
+  confirmed_at: number | null;
+  frame_index: number | null;
+  /** Team that committed the foul. */
+  team: number | null;
+  fouling_player: number | null;
+  victim_player: number | null;
+  victim_team: number | null;
+  confidence: number;
+  /** Foul box [x, y, w, h] in percent of the frame. */
+  box: number[];
+  samples?: number;
+  description: string;
+}
+
+export interface FoulSummary {
+  enabled: boolean;
+  /** Fouls committed per team. */
+  fouls: TeamScore;
+  total_fouls: number;
+  unattributed_fouls: number;
+  /** One-sample foul detections discarded as flicker. */
+  flicker_rejections?: number;
+  events: FoulEvent[];
+}
+
+/** "landmarks" = user-marked goals; "auto" = the model's "football goal" boxes. */
+export type GoalDetectionMode = 'landmarks' | 'auto' | 'off';
+
+/* ---------- Goal landmarks & goal detection ---------- */
+
+export type GoalPointId =
+  | 'post_left_bottom'
+  | 'post_right_bottom'
+  | 'post_right_top'
+  | 'post_left_top';
+
+export interface TeamScore {
+  team_1: number;
+  team_2: number;
+}
+
+/** One marked goal mouth; points are [x, y] in percent of the frame. */
+export interface GoalLandmarkGoal {
+  id: string;
+  side: 'left' | 'right' | null;
+  label: string;
+  points: Record<GoalPointId, [number, number]>;
+}
+
+export interface GoalLandmarksData {
+  success: boolean;
+  video_filename: string;
+  image_width: number;
+  image_height: number;
+  goals: GoalLandmarkGoal[];
+}
+
+/** Goal from backend/app/services/goal_detection.py. */
+export interface GoalEvent {
+  id: string;
+  type: 'goal';
+  /** Video time the ball first entered the goal. */
+  timestamp: number | null;
+  confirmed_at: number | null;
+  frame_index: number | null;
+  team: number | null;
+  scorer: number | null;
+  attribution: 'last_carrier' | 'unknown';
+  goal_id: string;
+  goal_label: string;
+  goal_side: 'left' | 'right' | null;
+  detection_mode?: 'landmarks' | 'auto';
+  /** Detected goal box [x, y, w, h] in percent (auto mode only). */
+  goal_box?: number[] | null;
+  /** Half of the screen the goal is on. */
+  screen_side?: 'left' | 'right';
+  confirmation: 'dwell' | 'hidden_in_net';
+  inside_samples: number;
+  inside_sec: number;
+  confidence: number;
+  score: TeamScore;
+  description: string;
+}
+
+export interface GoalSummary {
+  enabled: boolean;
+  goal_detection_mode?: GoalDetectionMode;
+  goals_marked?: number;
+  goal_mouths: GoalLandmarkGoal[];
+  score: TeamScore;
+  total_goals: number;
+  unattributed_goals: number;
+  saves: number;
+  over_bar: number;
+  /** Ball inside the goal on screen but in front of it (rejected). */
+  in_front_rejections: number;
+  goals: GoalEvent[];
 }
 
 /** Cumulative possession for a whole clip / session / background job. */
@@ -124,6 +251,8 @@ export interface PossessionSummary {
   current_carrier: PossessionCarrier | null;
   teams_ready: boolean;
   active_tracks: number;
+  goals?: GoalSummary;
+  fouls?: FoulSummary;
 }
 
 /* ---------- Pitch calibration (homography view) ---------- */
@@ -175,7 +304,7 @@ export interface CalibrationResult {
 
 /* ---------- Pitch-space match analytics ---------- */
 
-export type MatchEventType = 'pass' | 'interception' | 'tackle' | 'goal' | 'out';
+export type MatchEventType = 'pass' | 'interception' | 'tackle' | 'goal' | 'out' | 'foul';
 
 export interface MatchAnalyticsEvent {
   id: string;
@@ -191,6 +320,12 @@ export interface MatchAnalyticsEvent {
   goal_side?: 'left' | 'right';
   restart?: 'throw_in' | 'corner' | 'goal_kick';
   score?: { team_1: number; team_2: number };
+  /** Foul events: who fouled whom (track ids) and the fouled player's team. */
+  fouling_player?: number | null;
+  victim_player?: number | null;
+  victim_team?: number | null;
+  confidence?: number;
+  fouls?: { team_1: number; team_2: number };
   start?: [number, number];
   end?: [number, number];
   description: string;
@@ -208,6 +343,8 @@ export interface MatchTeamStats {
   tackles: number;
   turnovers: number;
   goals: number;
+  /** Fouls committed by the team. */
+  fouls?: number;
   distance_km: number;
   mean_x_m: number | null;
   shape: TeamShape | null;
@@ -263,6 +400,8 @@ export interface MatchPlayerStats {
   turnovers: number;
   possession_sec: number;
   goals: number;
+  fouls_committed?: number;
+  fouls_suffered?: number;
 }
 
 export interface MatchStats {
@@ -283,6 +422,13 @@ export interface MatchStats {
   };
   event_counts: Partial<Record<MatchEventType, number>>;
   goals: MatchAnalyticsEvent[];
+  fouls?: {
+    team_1: number;
+    team_2: number;
+    total: number;
+    unattributed: number;
+    events: MatchAnalyticsEvent[];
+  };
   events: MatchAnalyticsEvent[];
   players: MatchPlayerStats[];
   pass_network: { from: number; to: number; count: number }[];
@@ -355,7 +501,7 @@ export interface PlayerStats {
 export interface MatchEvent {
   id: string;
   time: string;
-  type: 'Pass' | 'Dribble' | 'Shot' | 'Sprint' | 'Goal' | 'Interception';
+  type: 'Pass' | 'Dribble' | 'Shot' | 'Sprint' | 'Goal' | 'Interception' | 'Foul';
   playerNumber: number;
   playerName: string;
   team: string;
