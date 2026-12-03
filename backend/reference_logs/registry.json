@@ -1,0 +1,21 @@
+﻿{
+    "pairs":  [
+                  {
+                      "id":  "118578_panorama_1st_half_29_to_31",
+                      "log_file":  "events.json",
+                      "note":  "Hand-logged events on the merged panorama timeline (sync point = 0 s). Team 0 defends the right goal.",
+                      "sources":  [
+                                      {
+                                          "name":  "region 1.mp4",
+                                          "size_bytes":  105669946,
+                                          "sha256":  "afdedd7b3fb0161c5d4e73f559ab794de763ed03d1b215470e44093e0f27a12c"
+                                      },
+                                      {
+                                          "name":  "region 2.mp4",
+                                          "size_bytes":  77578438,
+                                          "sha256":  "3c2fb3980038f838abb059b37dfdb186dd6087085bba0e13cc103f84ffd0c177"
+                                      }
+                                  ]
+                  }
+              ]
+}

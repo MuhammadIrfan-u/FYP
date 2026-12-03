@@ -123,6 +123,60 @@ def test_calibration_save_load_and_scale(tmp_path):
     assert m.overlay_lines_pct()  # projected pitch markings for the UI preview
 
 
+def test_overlay_lines_pitch_matches_pixels_point_for_point():
+    m = build_mapper_from_landmarks(_scale_points(EIGHT), IMG_W, IMG_H)
+    pct, metres = m.overlay_lines()
+    assert len(pct) == len(metres) and all(
+        len(a) == len(b) for a, b in zip(pct, metres, strict=True)
+    )
+    # 10 px/m camera: x% of 1050 px == metres * 10.
+    for (xp, yp), (mx, my) in zip(pct[0], metres[0], strict=True):
+        assert abs(xp / 100 * IMG_W - mx * 10) < 0.1
+        assert abs(yp / 100 * IMG_H - my * 10) < 0.1
+
+
+def _bend(pid, pitch_xy, img_xy):
+    return {
+        "id": pid,
+        "x": img_xy[0],
+        "y": img_xy[1],
+        "pitch_x": pitch_xy[0],
+        "pitch_y": pitch_xy[1],
+    }
+
+
+def test_dragging_a_line_bends_the_mapping_through_the_drop_point():
+    # Camera bends the far touchline down in the middle (y grows by up to 30 px).
+    base = _scale_points(EIGHT)
+    m0 = build_mapper_from_landmarks(base, IMG_W, IMG_H)
+    straight = m0.pitch_to_image([[30.0, 0.0]])[0]
+    # User drags the projected far touchline at x=30 m down by 25 px.
+    bent = [*base, _bend("bend_a", (30.0, 0.0), (straight[0], straight[1] + 25))]
+    m1 = build_mapper_from_landmarks(bent, IMG_W, IMG_H)
+    assert m1.use_tps
+    np.testing.assert_allclose(
+        m1.pitch_to_image([[30.0, 0.0]])[0], straight + [0, 25], atol=0.5
+    )
+    # The bend survives save/load (custom pitch point kept) and maps both ways.
+    d = m1.to_dict()
+    assert any(p["id"] == "bend_a" and p["pitch"] == [30.0, 0.0] for p in d["points"])
+    m2 = PitchMapper.from_dict(d)
+    np.testing.assert_allclose(
+        m2.image_to_pitch([straight + [0, 25]])[0], [30.0, 0.0], atol=0.1
+    )
+    # Far from the bend the mapping is (almost) unchanged.
+    np.testing.assert_allclose(
+        m1.image_to_pitch([[800, 500]]), m0.image_to_pitch([[800, 500]]), atol=0.5
+    )
+
+
+def test_bend_on_an_existing_landmark_spot_does_not_crash():
+    base = _scale_points(EIGHT)
+    pts = [*base, _bend("bend_b", (52.5, 34.0), (527, 343))]  # same pitch spot as centre
+    m = build_mapper_from_landmarks(pts, IMG_W, IMG_H)
+    assert np.isfinite(m.pitch_to_image([[52.5, 34.0]])).all()
+
+
 # ---------------------------------------------------------------------------
 # Tiled inference
 # ---------------------------------------------------------------------------

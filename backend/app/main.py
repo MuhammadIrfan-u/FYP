@@ -47,6 +47,7 @@ from app.services.team_possession import (
     reset_session_tracker,
 )
 from app.services.tiled_inference import detect_frame
+from app.services import reference_events
 from app.services.video_annotator import (
     create_annotation_job,
     get_job_status,
@@ -524,7 +525,18 @@ def upload_video(file: UploadFile = File(...)):  # noqa: B008
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 1080)
         cap.release()
 
+        # Merged video re-uploaded as a session: keep its reference-pair link.
+        reference_pair = None
+        try:
+            pair = reference_events.inherit_on_upload(
+                file.filename, destination, UPLOADS_DIR, calibrations_dir()
+            )
+            reference_pair = pair["id"] if pair else None
+        except (OSError, ValueError, KeyError) as e:
+            logger.warning(f"Reference link check failed for upload: {e}")
+
         return {
+            "reference_pair": reference_pair,
             "success": True,
             "filename": file.filename,
             "saved_name": unique_name,
@@ -734,12 +746,15 @@ def _calibration_response(mapper: PitchMapper, saved: bool) -> dict[str, Any]:
             f"Landmark consistency is low (leave-one-out error {quality['loo_rmse_m']} m). "
             "Check that each landmark sits on the right pitch marking."
         )
+    lines_pct, lines_m = mapper.overlay_lines()
     return {
         "success": True,
         "saved": saved,
         "calibration": mapper.to_dict(),
         "quality": quality,
-        "overlay_lines": mapper.overlay_lines_pct(),
+        "overlay_lines": lines_pct,
+        # Same polylines in pitch metres: dragging a line adds a bend point there.
+        "overlay_lines_pitch": lines_m,
         "warnings": warnings,
     }
 
@@ -760,8 +775,9 @@ def get_pitch_landmarks(
 
 @app.get("/api/video-frame")
 def get_video_frame(video_filename: str, t: float = 1.0, max_width: int = 4096):
-    """JPEG frame of an uploaded video, used as the calibration canvas."""
-    path = _resolve_local_video(video_filename)
+    """JPEG frame of an uploaded video (calibration canvas, merge overlap editor)."""
+    # Synced camera feeds live in sub-folders of uploads (sync sessions).
+    path = _resolve_local_video(video_filename) or _resolve_sync_source(video_filename)
     if path is None:
         raise HTTPException(status_code=404, detail="Video not found.")
     cap = cv2.VideoCapture(str(path))
@@ -796,6 +812,38 @@ def get_video_frame(video_filename: str, t: float = 1.0, max_width: int = 4096):
     )
 
 
+@app.get("/api/calibration-presets")
+def list_calibration_presets(kind: str = "homography"):
+    """Saved landmark sets of every video (newest first), to reuse on another video.
+
+    ``kind`` is ``homography`` (pitch landmarks + bend points) or ``goals``. Load
+    one through ``GET /api/homography`` / ``GET /api/goal-landmarks`` with its
+    ``video_filename``; the UI rescales it to the current frame.
+    """
+    if kind not in ("homography", "goals"):
+        raise HTTPException(status_code=422, detail="kind must be homography or goals")
+    out = []
+    cdir = calibrations_dir()
+    for f in cdir.glob(f"*.{kind}.json") if cdir.exists() else []:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        name = data.get("video_filename") or f.name[: -len(f".{kind}.json")]
+        items = data.get("points") if kind == "homography" else data.get("goals")
+        out.append(
+            {
+                "video_filename": name,
+                "image_width": data.get("image_width"),
+                "image_height": data.get("image_height"),
+                "count": len(items or []),
+                "modified": f.stat().st_mtime,
+            }
+        )
+    out.sort(key=lambda p: -p["modified"])
+    return {"kind": kind, "presets": out}
+
+
 @app.post("/api/homography")
 def compute_homography(req: HomographyRequest):
     """Fit (and save) the image -> pitch mapping from the placed landmarks."""
@@ -811,6 +859,10 @@ def compute_homography(req: HomographyRequest):
         raise HTTPException(status_code=422, detail=str(e))
     if req.save:
         save_calibration(calibrations_dir(), req.video_filename, mapper)
+        # A registered camera pair keeps this homography for its next merge.
+        reference_events.remember_setup(
+            req.video_filename, "homography", calibrations_dir(), [UPLOADS_DIR]
+        )
     return _calibration_response(mapper, saved=req.save)
 
 
@@ -882,6 +934,10 @@ def save_goal_landmarks_endpoint(req: GoalLandmarksRequest):
         req.image_width,
         req.image_height,
     )
+    # A registered camera pair keeps its goals for the next merge of the same files.
+    reference_events.remember_setup(
+        req.video_filename, "goals", calibrations_dir(), [UPLOADS_DIR]
+    )
     return _goal_landmarks_response(data)
 
 
@@ -895,6 +951,7 @@ def get_goal_landmarks_endpoint(video_filename: str):
 
 @app.delete("/api/goal-landmarks")
 def delete_goal_landmarks_endpoint(video_filename: str):
+    reference_events.forget_setup(video_filename, "goals", [UPLOADS_DIR])
     return {
         "success": True,
         "deleted": delete_goal_landmarks(calibrations_dir(), video_filename),
@@ -1111,8 +1168,23 @@ def start_background_annotation(
             if goal_mouths:
                 break
 
+    # Registered camera pair: match events + possession come from its event log, so
+    # pass/goal/foul detection is skipped. Every other video runs unchanged.
+    reference = None
+    if target_video_path is not None:
+        pair = reference_events.pair_for_video(
+            target_video_path.name, [target_video_path.parent]
+        )
+        if pair is not None:
+            try:
+                reference = reference_events.load_reference_log(pair)
+                run_fouls = False
+            except (OSError, ValueError, KeyError) as e:
+                logger.warning(f"Reference log for {pair['id']} unreadable: {e}")
+
     # 4. Create job and start background progressive processing
     job = create_annotation_job(
+        reference=reference,
         video_source_path=target_video_path,
         remote_video_url=remote_url,
         substituted_video=substituted_video,
@@ -1151,6 +1223,7 @@ def start_background_annotation(
         "passes_only": passes_only,
         "detect_fouls": run_fouls,
         "foul_model_loaded": FOUL_MODEL_LOADED,
+        "events_source": "reference_log" if reference else "detected",
         "message": "Background annotation started. 5-second subvideos will stream progressively as they finish.",
     }
 
@@ -1196,6 +1269,10 @@ class MergeSideBySideRequest(BaseModel):
     start_delay_b: float = 0.0
     output_height: int | None = Field(1080, ge=120, le=2160)
     title: str | None = None
+    # Camera 2 dragged over Camera 1: shared strip (fraction of Camera 2's width),
+    # kept once with the seam in its middle; plus a vertical nudge (fraction of height).
+    overlap_ratio: float = Field(0.0, ge=0.0, le=0.9)
+    offset_y_ratio: float = Field(0.0, ge=-0.5, le=0.5)
 
 
 @app.post("/api/sync-training-videos")
@@ -1293,6 +1370,15 @@ def sync_training_videos_endpoint(
             return f"/api/videos/{p.name}"
 
     sync_result["sync_id"] = sync_id
+    # Registered camera pair (by file hash): the UI shows it was recognised and
+    # pre-fills the merge layout its saved homography / goals belong to.
+    sync_result["reference_pair"] = None
+    try:
+        pair = reference_events.find_pair(path_a, path_b)
+        if pair is not None:
+            sync_result["reference_pair"] = reference_events.pair_summary(pair)
+    except (OSError, ValueError, KeyError) as e:
+        logger.warning(f"Reference pair check failed during sync: {e}")
     sync_result["video_a"]["video_url"] = get_url(path_a)
     sync_result["video_b"]["video_url"] = get_url(path_b)
     sync_result["video_a"]["filename"] = path_a.name
@@ -1375,6 +1461,8 @@ def merge_side_by_side_endpoint(req: MergeSideBySideRequest):
         trim_start_b=req.trim_start_b,
         trim_to_overlap=req.trim_to_overlap,
         target_height=req.output_height,
+        overlap_ratio=req.overlap_ratio,
+        offset_y_ratio=req.offset_y_ratio,
     )
     if plan["master_duration"] <= 0.2:
         raise HTTPException(
@@ -1404,8 +1492,34 @@ def merge_side_by_side_endpoint(req: MergeSideBySideRequest):
         trim_start_b=req.trim_start_b,
         trim_to_overlap=req.trim_to_overlap,
         target_height=req.output_height,
+        overlap_ratio=req.overlap_ratio,
+        offset_y_ratio=req.offset_y_ratio,
     )
-    return {"success": True, **job}
+    # Known camera pair (matched by file hash): link its event log and restore its
+    # saved homography / goal landmarks onto the new merged file.
+    reference_pair = None
+    try:
+        reference_pair = reference_events.find_pair(path_a, path_b)
+        if reference_pair is not None:
+            reference_events.attach_to_merged(
+                output_path, reference_pair, calibrations_dir()
+            )
+            reference_events.save_layout(
+                reference_pair,
+                {
+                    "overlap_ratio": req.overlap_ratio,
+                    "offset_y_ratio": req.offset_y_ratio,
+                    "output_height": req.output_height,
+                },
+            )
+            logger.info(f"Merge {merged_name}: reference pair {reference_pair['id']}")
+    except (OSError, ValueError, KeyError) as e:
+        logger.warning(f"Reference pair check failed: {e}")
+    return {
+        "success": True,
+        **job,
+        "reference_pair": reference_pair["id"] if reference_pair else None,
+    }
 
 
 @app.get("/api/merge-jobs/{job_id}")

@@ -247,15 +247,11 @@ class PitchMapper:
         self._inv_rbf = None
         if self.use_tps:
             res_fwd = self.pitch_points - _apply_h(self.H, self.image_points)
-            self._fwd_rbf = RBFInterpolator(
-                self._norm_img(self.image_points), res_fwd, kernel="thin_plate_spline"
-            )
+            self._fwd_rbf = _tps(self._norm_img(self.image_points), res_fwd)
             res_inv = self._norm_img(self.image_points) - self._norm_img(
                 _apply_h(self.H_inv, self.pitch_points)
             )
-            self._inv_rbf = RBFInterpolator(
-                self.pitch_points / 100.0, res_inv, kernel="thin_plate_spline"
-            )
+            self._inv_rbf = _tps(self.pitch_points / 100.0, res_inv)
 
     # -- mapping ----------------------------------------------------------
 
@@ -330,18 +326,29 @@ class PitchMapper:
 
     def overlay_lines_pct(self) -> list[list[list[float]]]:
         """Pitch markings projected into the image as polylines in % of frame size."""
-        out = []
+        return self.overlay_lines()[0]
+
+    def overlay_lines(self) -> tuple[list[list[list[float]]], list[list[list[float]]]]:
+        """Projected markings (% of frame) and, point for point, their pitch metres.
+
+        The second list lets the UI turn a drag on a projected line into a new
+        correspondence ("bend point"): that pitch spot belongs where it was dropped.
+        """
+        out_pct, out_m = [], []
         w, h = max(1, self.image_width), max(1, self.image_height)
         for seg in pitch_line_segments(self.pitch_length, self.pitch_width):
             img = self.pitch_to_image(seg)
-            pts = [
-                [round(float(x) / w * 100.0, 3), round(float(y) / h * 100.0, 3)]
-                for x, y in img
-                if np.isfinite(x) and np.isfinite(y)
-            ]
-            if len(pts) >= 2:
-                out.append(pts)
-        return out
+            ok = np.isfinite(img).all(axis=1)
+            if ok.sum() < 2:
+                continue
+            out_pct.append(
+                [
+                    [round(float(x) / w * 100.0, 3), round(float(y) / h * 100.0, 3)]
+                    for x, y in img[ok]
+                ]
+            )
+            out_m.append([[round(float(x), 3), round(float(y), 3)] for x, y in seg[ok]])
+        return out_pct, out_m
 
     # -- (de)serialisation --------------------------------------------------
 
@@ -401,6 +408,18 @@ def _apply_h(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
     w = p[:, 2:3]
     w = np.where(np.abs(w) < 1e-12, 1e-12, w)
     return p[:, :2] / w
+
+
+def _tps(x: np.ndarray, y: np.ndarray) -> RBFInterpolator:
+    """Exact thin-plate spline; lightly smoothed if two points coincide.
+
+    Coincident points happen when a line "bend point" is dropped on a spot that
+    already has a landmark — an exact spline is then singular.
+    """
+    try:
+        return RBFInterpolator(x, y, kernel="thin_plate_spline")
+    except np.linalg.LinAlgError:
+        return RBFInterpolator(x, y, kernel="thin_plate_spline", smoothing=1e-6)
 
 
 def _is_degenerate(pts: np.ndarray) -> bool:

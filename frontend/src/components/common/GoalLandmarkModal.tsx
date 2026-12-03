@@ -20,6 +20,7 @@ import {
   saveGoalLandmarks,
   videoFrameUrl,
 } from '@/lib/yoloApi';
+import { LandmarkPresetPicker } from '@/components/common/LandmarkPresetPicker';
 
 /** Clicking order: both post feet (the goal line), then the two crossbar corners. */
 const POINTS: { id: GoalPointId; short: string; label: string }[] = [
@@ -117,13 +118,16 @@ export const GoalLandmarkModal: React.FC<GoalLandmarkModalProps> = ({
   const imgRef = useRef<HTMLImageElement>(null);
   const savedLoaded = useRef(false);
 
-  // Restore saved goals once the frame size is known (stored in percent).
-  useEffect(() => {
-    if (!natural || savedLoaded.current) return;
-    savedLoaded.current = true;
-    getGoalLandmarks(videoFilename).then((saved) => {
-      if (!saved || !saved.goals.length) return;
-      setHadSaved(true);
+  /** Places the goals saved for ``name`` on this frame (also another video's). */
+  const loadGoalsFrom = (name: string, own: boolean) => {
+    if (!natural) return;
+    getGoalLandmarks(name).then((saved) => {
+      if (!saved || !saved.goals.length) {
+        if (!own) setError(`No saved goals for ${name}.`);
+        return;
+      }
+      if (own) setHadSaved(true);
+      setActive(0);
       setGoals(
         saved.goals.slice(0, MAX_GOALS).map((g, i) => ({
           id: g.id || `goal_${i + 1}`,
@@ -139,6 +143,14 @@ export const GoalLandmarkModal: React.FC<GoalLandmarkModalProps> = ({
       );
       setArmed(null);
     });
+  };
+
+  // Restore saved goals once the frame size is known (stored in percent).
+  useEffect(() => {
+    if (!natural || savedLoaded.current) return;
+    savedLoaded.current = true;
+    loadGoalsFrom(videoFilename, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [natural, videoFilename]);
 
   const current = goals[active];
@@ -313,6 +325,12 @@ export const GoalLandmarkModal: React.FC<GoalLandmarkModalProps> = ({
               >
                 <RefreshCw className="w-3.5 h-3.5" /> Load frame
               </button>
+              <LandmarkPresetPicker
+                kind="goals"
+                currentVideo={videoFilename}
+                onPick={(name) => loadGoalsFrom(name, false)}
+                disabled={!natural || busy}
+              />
               <div className="flex items-center gap-1 ml-auto">
                 <button
                   onClick={() => setZoom((z) => Math.max(1, +(z - 0.5).toFixed(1)))}

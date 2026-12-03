@@ -17,6 +17,52 @@ export interface DrillPass {
   direction: string;
   timestamp: number;
   travel_sec: number | null;
+  hold_sec?: number | null;
+}
+
+export interface DrillPlayerReport {
+  passes_made: number;
+  passes_received: number;
+  share_pct: number;
+  avg_hold_sec: number | null;
+  time_on_ball_sec: number;
+}
+
+export interface DrillReport {
+  players: Record<string, DrillPlayerReport>;
+  tempo: {
+    passes_per_min: number;
+    avg_gap_sec: number | null;
+    fastest_gap_sec: number | null;
+    slowest_gap_sec: number | null;
+    consistency_score: number | null;
+  };
+  rallies: {
+    count: number;
+    longest: number;
+    avg_length: number | null;
+    lengths: number[];
+    breakdowns: number;
+    breakdown_times: number[];
+  };
+  timeline: {
+    passes_per_minute: number[];
+    first_half_passes: number;
+    second_half_passes: number;
+    trend_pct: number | null;
+  };
+  balance: {
+    by_direction: Record<string, number>;
+    most_used: string | null;
+    least_used: string | null;
+    balance_pct: number | null;
+  };
+  triangle?: {
+    full_rotations: number;
+    clockwise_passes: number;
+    anticlockwise_passes: number;
+    far_involvement_pct: number;
+  };
 }
 
 export interface DrillSummary {
@@ -24,9 +70,11 @@ export interface DrillSummary {
   total_passes: number;
   counts: Record<string, number>;
   avg_travel_sec: number | null;
+  fastest_travel_sec?: number | null;
   duration_sec: number;
   frames_processed: number;
   passes: DrillPass[];
+  report?: DrillReport;
 }
 
 export interface DrillJob {
@@ -222,6 +270,26 @@ export interface GoalLandmarkGoal {
   points: Record<GoalPointId, [number, number]>;
 }
 
+/** A saved landmark set (pitch homography or goals) of some video, reusable on others. */
+export interface CalibrationPreset {
+  video_filename: string;
+  image_width: number | null;
+  image_height: number | null;
+  /** Landmarks (homography) or goals placed. */
+  count: number;
+  /** Unix seconds. */
+  modified: number;
+}
+
+/** A camera pair recognised by file hash, with a hand-made event log. */
+export interface ReferencePairInfo {
+  id: string;
+  /** How the pair was merged last time (its saved landmarks belong to that layout). */
+  layout: { overlap_ratio: number; offset_y_ratio: number; output_height?: number | null } | null;
+  has_homography: boolean;
+  has_goals: boolean;
+}
+
 export interface GoalLandmarksData {
   success: boolean;
   video_filename: string;
@@ -307,6 +375,9 @@ export interface PlacedLandmark {
   id: string;
   x: number;
   y: number;
+  /** Custom pitch position (metres) — set for "bend points" dragged off a projected line. */
+  pitch_x?: number;
+  pitch_y?: number;
 }
 
 export interface CalibrationQuality {
@@ -335,6 +406,8 @@ export interface CalibrationResult {
   quality: CalibrationQuality;
   /** Projected pitch markings, polylines of [x%, y%] in frame coordinates. */
   overlay_lines: [number, number][][];
+  /** The same polylines in pitch metres, point for point (used to bend lines by drag). */
+  overlay_lines_pitch?: [number, number][][];
   warnings: string[];
 }
 
@@ -668,6 +741,8 @@ export interface MergeJob {
   trim_start_a: number;
   trim_start_b: number;
   trim_to_overlap: boolean;
+  /** Registered pair id when the merged sources matched by hash. */
+  reference_pair?: string | null;
   merged_filename: string;
   relative_url: string | null;
   merged_video_url: string | null;
@@ -687,6 +762,8 @@ export interface SyncTrainingResult {
   sync_method: 'first_loudest_clap' | 'clap_transient' | 'cross_correlation' | 'default';
   confidence: number;
   message: string;
+  /** Set when both files match a registered pair (events come from its log). */
+  reference_pair?: ReferencePairInfo | null;
   /** True when the two detected claps disagreed with the audio and were re-anchored. */
   clap_corrected?: boolean;
   alignment?: {
