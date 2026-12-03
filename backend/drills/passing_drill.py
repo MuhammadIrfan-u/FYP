@@ -77,6 +77,7 @@ class PassEvent:
     dst: str
     timestamp: float
     travel_sec: float | None
+    hold_sec: float | None = None  # how long the passer kept the ball before passing
 
     @property
     def direction(self) -> str:
@@ -92,17 +93,18 @@ class PassStateMachine:
     streak: int = 0
     candidate_start_t: float | None = None
     last_seen_t: float | None = None  # last frame the confirmed possessor had the ball
+    held_since_t: float | None = None  # when the current possessor got the ball
     passes: list[PassEvent] = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
+    breakdowns: list[float] = field(default_factory=list)  # times the drill broke down
 
     def update(self, zone: str | None, t: float) -> PassEvent | None:
         if zone is None:
             self.candidate, self.streak = None, 0
             if self.last_seen_t is not None and t - self.last_seen_t > self.timeout_sec:
-                self.last_possessor, self.last_seen_t = (
-                    None,
-                    None,
-                )  # dropped / out of bounds
+                # dropped / out of bounds: the rally ends here
+                self.breakdowns.append(round(self.last_seen_t, 3))
+                self.last_possessor, self.last_seen_t, self.held_since_t = None, None, None
             return None
 
         if zone == self.candidate:
@@ -123,12 +125,17 @@ class PassStateMachine:
                 if self.last_seen_t is not None
                 else None
             )
+            hold = (
+                self.last_seen_t - self.held_since_t
+                if self.last_seen_t is not None and self.held_since_t is not None
+                else None
+            )
             event = PassEvent(
-                len(self.passes) + 1, self.last_possessor, zone, t, travel
+                len(self.passes) + 1, self.last_possessor, zone, t, travel, hold
             )
             self.passes.append(event)
             self.counts[event.direction] += 1
-        self.last_possessor, self.last_seen_t = zone, t
+        self.last_possessor, self.last_seen_t, self.held_since_t = zone, t, t
         return event
 
 

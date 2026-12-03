@@ -111,7 +111,153 @@ def _pass_dict(e) -> dict[str, Any]:
         "direction": e.direction,
         "timestamp": round(e.timestamp, 3),
         "travel_sec": None if e.travel_sec is None else round(e.travel_sec, 3),
+        "hold_sec": None if e.hold_sec is None else round(e.hold_sec, 3),
     }
+
+
+def _r(x: float | None, nd: int = 2) -> float | None:
+    return None if x is None else round(x, nd)
+
+
+def _mean(xs: list[float]) -> float | None:
+    return sum(xs) / len(xs) if xs else None
+
+
+def drill_report(
+    passes: list[dict[str, Any]],
+    duration_sec: float,
+    num_players: int,
+    breakdowns: list[float] | None = None,
+) -> dict[str, Any]:
+    """Coaching report for a drill, built only from the pass log.
+
+    * per player: passes made / received, share of passes, average time on
+      the ball before passing;
+    * tempo: passes per minute, gap between passes, consistency score;
+    * rallies: unbroken pass sequences (split where the drill broke down);
+    * timeline: passes per minute and first-half vs second-half rate (fatigue);
+    * balance between directions; for the triangle, full rotations.
+    """
+    zones = ["LEFT", "RIGHT"] + (["FAR"] if num_players == 3 else [])
+    breakdowns = sorted(breakdowns or [])
+    n = len(passes)
+
+    players: dict[str, dict[str, Any]] = {}
+    for z in zones:
+        made = [p for p in passes if p["src"] == z]
+        holds = [p["hold_sec"] for p in made if p.get("hold_sec") is not None]
+        players[z] = {
+            "passes_made": len(made),
+            "passes_received": sum(1 for p in passes if p["dst"] == z),
+            "share_pct": round(100 * len(made) / n, 1) if n else 0.0,
+            "avg_hold_sec": _r(_mean(holds)),
+            "time_on_ball_sec": round(sum(holds), 2),
+        }
+
+    times = [p["timestamp"] for p in passes]
+    gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+    # Rallies: a breakdown between two passes starts a new rally.
+    rallies: list[int] = []
+    bi = 0
+    for i, t in enumerate(times):
+        broke = False
+        while bi < len(breakdowns) and breakdowns[bi] < t:
+            broke = broke or (i > 0 and breakdowns[bi] >= times[i - 1])
+            bi += 1
+        if i == 0 or broke:
+            rallies.append(1)
+        else:
+            rallies[-1] += 1
+    # Only gaps inside a rally say something about tempo.
+    in_rally_gaps: list[float] = []
+    idx = 0
+    for length in rallies:
+        in_rally_gaps += gaps[idx : idx + length - 1]
+        idx += length
+    mean_gap = _mean(in_rally_gaps)
+    consistency = None
+    if mean_gap and len(in_rally_gaps) >= 2:
+        sd = (sum((g - mean_gap) ** 2 for g in in_rally_gaps) / len(in_rally_gaps)) ** 0.5
+        consistency = round(100 * max(0.0, 1 - sd / mean_gap))
+
+    minutes = max(1, int(duration_sec // 60) + (1 if duration_sec % 60 else 0))
+    per_minute = [0] * minutes
+    for t in times:
+        per_minute[min(minutes - 1, int(t // 60))] += 1
+    half = duration_sec / 2
+    first = sum(1 for t in times if t < half)
+    second = n - first
+    trend = round(100 * (second - first) / first, 1) if first else None
+
+    dirs = (
+        ["LEFT -> RIGHT", "RIGHT -> LEFT"]
+        if num_players == 2
+        else [f"{a} -> {b}" for a in zones for b in zones if a != b]
+    )
+    dcounts = {d: sum(1 for p in passes if p["direction"] == d) for d in dirs}
+    most = max(dcounts, key=dcounts.get) if n else None
+    least = min(dcounts, key=dcounts.get) if n else None
+    balance = (
+        round(100 * dcounts[least] / dcounts[most]) if n and dcounts[most] else None
+    )
+
+    report: dict[str, Any] = {
+        "players": players,
+        "tempo": {
+            "passes_per_min": round(60 * n / duration_sec, 1) if duration_sec else 0.0,
+            "avg_gap_sec": _r(mean_gap),
+            "fastest_gap_sec": _r(min(in_rally_gaps)) if in_rally_gaps else None,
+            "slowest_gap_sec": _r(max(in_rally_gaps)) if in_rally_gaps else None,
+            "consistency_score": consistency,
+        },
+        "rallies": {
+            "count": len(rallies),
+            "longest": max(rallies) if rallies else 0,
+            "avg_length": _r(_mean([float(x) for x in rallies]), 1),
+            "lengths": rallies,
+            "breakdowns": len(breakdowns),
+            "breakdown_times": breakdowns,
+        },
+        "timeline": {
+            "passes_per_minute": per_minute,
+            "first_half_passes": first,
+            "second_half_passes": second,
+            "trend_pct": trend,
+        },
+        "balance": {
+            "by_direction": dcounts,
+            "most_used": most,
+            "least_used": least,
+            "balance_pct": balance,
+        },
+    }
+    if num_players == 3:
+        # Full rotation: 3 passes in a row through all three players, back to start.
+        rotations = 0
+        i = 0
+        while i + 2 < n:
+            a, b, c = passes[i], passes[i + 1], passes[i + 2]
+            chained = a["dst"] == b["src"] and b["dst"] == c["src"]
+            if chained and c["dst"] == a["src"] and len({a["src"], b["src"], c["src"]}) == 3:
+                rotations += 1
+                i += 3
+            else:
+                i += 1
+        cw = dcounts["LEFT -> RIGHT"] + dcounts["RIGHT -> FAR"] + dcounts["FAR -> LEFT"]
+        report["triangle"] = {
+            "full_rotations": rotations,
+            "clockwise_passes": cw,
+            "anticlockwise_passes": n - cw,
+            "far_involvement_pct": round(
+                100
+                * sum(1 for p in passes if "FAR" in (p["src"], p["dst"]))
+                / n,
+                1,
+            )
+            if n
+            else 0.0,
+        }
+    return report
 
 
 def process_drill_video(
@@ -180,13 +326,15 @@ def process_drill_video(
         "avg_travel_sec": round(sum(travels) / len(travels), 3) if travels else None,
         "duration_sec": round(idx / fps, 2),
         "frames_processed": idx,
+        "fastest_travel_sec": min(travels) if travels else None,
         "passes": passes,
+        "report": drill_report(passes, idx / fps, cfg.num_players, sm.breakdowns),
     }
     with open(out_dir / "drill_passes.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["pass", "direction", "timestamp_s", "travel_s"])
+        w.writerow(["pass", "direction", "timestamp_s", "travel_s", "hold_s"])
         w.writerows(
-            [p["number"], p["direction"], p["timestamp"], p["travel_sec"]]
+            [p["number"], p["direction"], p["timestamp"], p["travel_sec"], p["hold_sec"]]
             for p in passes
         )
     (out_dir / "drill_summary.json").write_text(json.dumps(summary, indent=2))

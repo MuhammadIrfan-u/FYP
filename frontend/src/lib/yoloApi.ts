@@ -16,6 +16,7 @@ import type {
   MergeJob,
   PitchLandmark,
   PlacedLandmark,
+  CalibrationPreset,
   PossessionState,
   PossessionSummary,
   TacticalHeatmaps,
@@ -555,6 +556,21 @@ export async function getPitchLandmarks(
 }
 
 /** JPEG frame of an uploaded video used as the calibration canvas. */
+/** Saved landmark sets of every calibrated video (newest first), for reuse. */
+export async function listCalibrationPresets(
+  kind: 'homography' | 'goals'
+): Promise<CalibrationPreset[]> {
+  try {
+    const res = await fetch(`${YOLO_API_BASE}/api/calibration-presets?kind=${kind}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return [];
+    return (await res.json()).presets ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export function videoFrameUrl(videoFilename: string, t = 1.0): string {
   const params = new URLSearchParams({ video_filename: videoFilename, t: t.toString() });
   return `${YOLO_API_BASE}/api/video-frame?${params.toString()}`;
@@ -773,6 +789,10 @@ export async function startSideBySideMerge(params: {
   trimToOverlap?: boolean;
   outputHeight?: number;
   title?: string;
+  /** Fraction of Camera 2's width dragged over Camera 1 (0 = side by side). */
+  overlapRatio?: number;
+  /** Camera 2's vertical shift as a fraction of the height. */
+  offsetYRatio?: number;
 }): Promise<MergeJob> {
   const res = await fetch(`${YOLO_API_BASE}/api/merge-side-by-side`, {
     method: 'POST',
@@ -785,6 +805,8 @@ export async function startSideBySideMerge(params: {
       trim_to_overlap: params.trimToOverlap ?? true,
       output_height: params.outputHeight ?? 1080,
       title: params.title,
+      overlap_ratio: params.overlapRatio ?? 0,
+      offset_y_ratio: params.offsetYRatio ?? 0,
     }),
   });
 
