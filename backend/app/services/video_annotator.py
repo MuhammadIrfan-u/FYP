@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from app import model_config
+from app.services.ball_tracker import BallTracker
 from app.services.pass_detection import PassDetector
 from app.services.team_possession import TeamPossessionTracker, hex_to_bgr
 
@@ -851,6 +852,35 @@ def add_pass_2d(event: dict[str, Any], width: int, height: int, mapper: Any) -> 
         event["to_pitch"] = [round(float(v), 2) for v in pts[1]]
 
 
+def analytics_pass_event(
+    evt: dict[str, Any], mapper: Any, width: int, height: int
+) -> dict[str, Any]:
+    """A MatchAnalytics ``pass`` event in the PassDetector event format."""
+    start, end = evt.get("start"), evt.get("end")
+    out: dict[str, Any] = {
+        "from_player": evt.get("from_player"),
+        "to_player": evt.get("to_player"),
+        "team": evt.get("team"),
+        "start_time": evt.get("timestamp"),
+        "end_time": evt.get("timestamp"),
+        "distance_m": evt.get("distance_m"),
+        "source": "match_analytics",
+    }
+    if start is not None and end is not None:
+        img = mapper.pitch_to_image([start, end])
+        out["from_pos"] = [round(float(v), 1) for v in img[0]]
+        out["to_pos"] = [round(float(v), 1) for v in img[1]]
+        w, h = max(1, width), max(1, height)
+        out["from_xy"] = [
+            round(out["from_pos"][0] / w, 4),
+            round(out["from_pos"][1] / h, 4),
+        ]
+        out["to_xy"] = [round(out["to_pos"][0] / w, 4), round(out["to_pos"][1] / h, 4)]
+        out["from_pitch"] = [round(float(v), 2) for v in start]
+        out["to_pitch"] = [round(float(v), 2) for v in end]
+    return out
+
+
 def draw_passes_hud(frame: np.ndarray, total_passes: int) -> None:
     """Small top-right badge with the running pass count (Passes tab videos)."""
     h, w = frame.shape[:2]
@@ -1083,7 +1113,12 @@ def run_chunked_annotation_worker(
             None if passes_only else TeamPossessionTracker(goal_mouths=goal_mouths)
         )
         # Team-agnostic pass counter, shared across chunks so boundary passes count once.
-        pass_detector = PassDetector(sample_fps=fps / infer_interval)
+        # Calibrated: the pixel detector measures in pitch metres (same 3 m rule as
+        # MatchAnalytics). In full calibrated runs the counted passes come straight
+        # from MatchAnalytics, so the job total equals the match stats.
+        pass_detector = PassDetector(sample_fps=fps / infer_interval, mapper=mapper)
+        ball_tracker = BallTracker(mapper=mapper)
+        passes_from_analytics = analytics is not None
         total_passes = 0
         last_pass_event: dict[str, Any] | None = None
         last_pass_frame = 0
@@ -1163,6 +1198,14 @@ def run_chunked_annotation_worker(
                                 width,
                                 height,
                             )
+                        # One physically plausible ball per frame (no teleports or
+                        # mid-air reversals) before any possession/pass/goal logic.
+                        latest_parsed["detections"] = ball_tracker.filter(
+                            latest_parsed.get("detections", []),
+                            timestamp,
+                            width,
+                            height,
+                        )
                     except Exception as model_err:  # noqa: BLE001
                         logger.warning(f"Model inference exception: {model_err}")
                         latest_parsed = {"detections": [], "class_counts": {}}
@@ -1190,7 +1233,7 @@ def run_chunked_annotation_worker(
                             frame_w=width,
                             frame_h=height,
                         )
-                        if pass_event is not None:
+                        if pass_event is not None and not passes_from_analytics:
                             add_pass_2d(pass_event, width, height, mapper)
                             chunk_pass_events.append(pass_event)
                             last_pass_event = pass_event
@@ -1236,6 +1279,11 @@ def run_chunked_annotation_worker(
                                 foul_event=frame_foul_event,
                             )
                             evts = analytics_state.get("events") or []
+                            for e in evts:
+                                if e.get("type") == "pass":
+                                    chunk_pass_events.append(
+                                        analytics_pass_event(e, mapper, width, height)
+                                    )
                             if evts:
                                 # Goals, then fouls, take priority over other banners.
                                 offer_banner(min(evts, key=banner_rank), True)

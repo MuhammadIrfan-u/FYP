@@ -308,7 +308,9 @@ def correlate_onsets(
     return scores, center, hop_ms
 
 
-def _score_at(scores: np.ndarray, center: int, offset_sec: float, hop_ms: float) -> float:
+def _score_at(
+    scores: np.ndarray, center: int, offset_sec: float, hop_ms: float
+) -> float:
     """Best correlation score within +-20ms of a candidate offset."""
     if len(scores) == 0:
         return 0.0
@@ -366,7 +368,9 @@ def align_audio_offset(
     result["audio_score"] = round(audio_score, 4)
 
     clap_score = (
-        _score_at(scores, center, clap_offset, hop_ms) if clap_offset is not None else 0.0
+        _score_at(scores, center, clap_offset, hop_ms)
+        if clap_offset is not None
+        else 0.0
     )
     result["clap_score"] = round(clap_score, 4)
 
@@ -380,7 +384,11 @@ def align_audio_offset(
                 score=round(clap_score, 4),
             )
         else:
-            result.update(offset=audio_offset, method="audio_correlation", score=round(audio_score, 4))
+            result.update(
+                offset=audio_offset,
+                method="audio_correlation",
+                score=round(audio_score, 4),
+            )
         return result
 
     # The clap pairing only stands if the audio agrees it explains both tracks.

@@ -17,6 +17,8 @@ from pydantic import BaseModel, Field
 from ultralytics import YOLO
 
 from app import model_config
+from app.services.ball_tracker import BallTracker
+from app.services.drill_jobs import get_drill_job, start_drill_job
 from app.services.goal_landmarks import (
     POINT_IDS as GOAL_POINT_IDS,
 )
@@ -44,7 +46,7 @@ from app.services.team_possession import (
     get_or_create_session_tracker,
     reset_session_tracker,
 )
-from app.services.tiled_inference import WIDE_ASPECT, detect_frame
+from app.services.tiled_inference import detect_frame
 from app.services.video_annotator import (
     create_annotation_job,
     get_job_status,
@@ -57,6 +59,7 @@ from app.services.video_sync import (
     render_side_by_side_video,
     synchronize_two_videos,
 )
+from drills.passing_drill import DrillConfig
 
 logger = logging.getLogger("api_main")
 
@@ -93,8 +96,9 @@ app.add_middleware(
 # Serve uploaded videos
 app.mount("/api/videos", StaticFiles(directory=str(UPLOADS_DIR)), name="videos")
 
-# Load the detection model: the first candidate present on disk wins (best_5.pt,
-# then best_5.onnx, then improve_model_best.pt; YOLO_MODEL_FILENAME goes first).
+# Load the detection model: the first candidate present on disk wins
+# (improve_model_best.pt, then best_5.pt, then best_5.onnx; YOLO_MODEL_FILENAME
+# goes first). The passing drills load best_5.pt separately (drills/).
 # model_config resolved the same file, so INFER_IMGSZ matches it (480 for the
 # static best_5.onnx export, 640 otherwise).
 target_model_path = MODEL_PATH
@@ -253,13 +257,12 @@ def run_foul_model(
         confs = dict(model_config.DEFAULT_FOUL_CLASS_CONFIDENCES)
         confs.update(foul_confidences or {})
         min_conf = min(confs.values())
-        results = foul_model(
-            frame, imgsz=FOUL_INFER_IMGSZ, conf=min_conf, verbose=False
-        )
-        parsed = parse_detections(
-            results,
-            conf_threshold=min_conf,
-            class_confidences=confs,
+        parsed = detect_frame(
+            foul_model,
+            frame,
+            min_conf,
+            confs,
+            imgsz=FOUL_INFER_IMGSZ,
             names=foul_model.names,
             id_prefix="foul",
         )
@@ -422,16 +425,8 @@ async def analyze_frame(raw_request: Request):
     class_confidences, foul_confidences = model_config.split_class_confidences(
         class_confidences if isinstance(class_confidences, dict) else None
     )
-    # Compute minimal detection threshold to avoid pre-filtering classes with lower thresholds
-    min_conf = _min_conf(confidence_threshold, class_confidences)
-
-    # Run YOLO inference with optimized input resolution (imgsz=INFER_IMGSZ for realtime speed)
-    results = model(img_bgr, imgsz=INFER_IMGSZ, conf=min_conf, verbose=False)
-    parsed = parse_detections(
-        results,
-        conf_threshold=confidence_threshold,
-        class_confidences=class_confidences,
-    )
+    # Tiled inference at the model's training size over the full-resolution frame.
+    parsed = detect_main(img_bgr, confidence_threshold, class_confidences)
     foul_detections = (
         run_foul_model(img_bgr, foul_confidences) if detect_fouls else None
     )
@@ -448,6 +443,17 @@ async def analyze_frame(raw_request: Request):
             load_goal_mouths(calibrations_dir(), str(frame_video)),
             source_video=Path(str(frame_video)).name,
         )
+    # One physically plausible ball per frame, tracked across this session.
+    if not isinstance(getattr(tracker, "ball_tracker", None), BallTracker):
+        tracker.ball_tracker = BallTracker()
+    if reset_session:
+        tracker.ball_tracker.reset()
+    apply_ball_tracker(
+        tracker.ball_tracker,
+        parsed,
+        frame_timestamp if frame_timestamp is not None else time.time(),
+        img_bgr,
+    )
     possession = tracker.process_frame(
         img_bgr,
         parsed["detections"],
@@ -597,6 +603,7 @@ def analyze_video(
     # Calculate step in frames (dense sampling so passes/turnovers are not skipped)
     sample_fps = max(0.1, float(sample_fps or 10.0))
     step_frames = max(1, round(video_fps / sample_fps))
+    ball_tracker = BallTracker()
     possession_tracker = TeamPossessionTracker(
         goal_mouths=load_goal_mouths(calibrations_dir(), video_path.name)
         or load_goal_mouths(calibrations_dir(), video_filename)
@@ -608,8 +615,6 @@ def analyze_video(
     frames_analyzed = 0
     curr_frame_idx = 0
 
-    min_conf = _min_conf(confidence_threshold, parsed_class_confidences)
-
     while True:
         ret, frame = cap.read()
         if not ret:
@@ -617,12 +622,8 @@ def analyze_video(
 
         if curr_frame_idx % step_frames == 0:
             timestamp = round(curr_frame_idx / video_fps, 2)
-            results = model(frame, imgsz=INFER_IMGSZ, conf=min_conf, verbose=False)
-            parsed = parse_detections(
-                results,
-                conf_threshold=confidence_threshold,
-                class_confidences=parsed_class_confidences,
-            )
+            parsed = detect_main(frame, confidence_threshold, parsed_class_confidences)
+            apply_ball_tracker(ball_tracker, parsed, timestamp, frame)
 
             foul_detections = (
                 run_foul_model(frame, foul_confidences) if detect_fouls else None
@@ -900,22 +901,36 @@ def delete_goal_landmarks_endpoint(video_filename: str):
     }
 
 
+def apply_ball_tracker(
+    ball_tracker: BallTracker, parsed: dict[str, Any], t: float, frame: np.ndarray
+) -> None:
+    """Keep only the motion-consistent ball in ``parsed`` (and fix its count)."""
+    h, w = frame.shape[:2]
+    parsed["detections"] = ball_tracker.filter(parsed.get("detections", []), t, w, h)
+    counts = parsed.setdefault("class_counts", {})
+    counts[model_config.BALL_CLASS] = sum(
+        1
+        for d in parsed["detections"]
+        if str(d.get("class", "")).lower().strip() == model_config.BALL_CLASS
+    )
+
+
+def detect_main(
+    frame: np.ndarray,
+    confidence_threshold: float,
+    class_confidences: dict[str, float] | None,
+) -> dict[str, Any]:
+    """Main-model detections for a full-resolution frame, via 640 px tiles."""
+    return detect_frame(
+        model, frame, confidence_threshold, class_confidences, imgsz=INFER_IMGSZ
+    )
+
+
 def _make_detect_fn(confidence_threshold: float, class_confidences: dict[str, float]):
-    """Tiled inference for wide (full-field panorama) frames, classic path otherwise."""
-    min_conf = min([confidence_threshold, *class_confidences.values()])
+    """Tiled inference (training-size tiles + full-frame pass) for every frame."""
 
     def detect(frame: np.ndarray) -> dict[str, Any]:
-        h, w = frame.shape[:2]
-        if h > 0 and w / h > WIDE_ASPECT:
-            return detect_frame(
-                model, frame, confidence_threshold, class_confidences, imgsz=INFER_IMGSZ
-            )
-        results = model(frame, imgsz=INFER_IMGSZ, conf=min_conf, verbose=False)
-        return parse_detections(
-            results,
-            conf_threshold=confidence_threshold,
-            class_confidences=class_confidences,
-        )
+        return detect_main(frame, confidence_threshold, class_confidences)
 
     return detect
 
@@ -1399,6 +1414,59 @@ def get_merge_job_endpoint(job_id: str):
     job = get_merge_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"Merge job '{job_id}' not found.")
+    return job
+
+
+# --- Standalone passing drills (separate from match pass detection) ---------
+
+DRILLS_DIR = UPLOADS_DIR / "drills"
+
+
+class PassingDrillRequest(BaseModel):
+    video_filename: str
+    players: int = Field(2, ge=2, le=3)
+    conf: float = Field(0.3, gt=0, lt=1)
+    debounce_frames: int = Field(4, ge=1, le=30)
+    timeout_sec: float = Field(3.0, gt=0, le=30)
+    far_y_ratio: float = Field(0.65, gt=0, lt=1)
+    far_max_height_ratio: float | None = Field(None, gt=0, le=1)
+    frame_stride: int = Field(1, ge=1, le=10)
+    max_duration: float | None = Field(None, gt=0)
+
+
+@app.post("/api/drills/passing")
+def start_passing_drill(req: PassingDrillRequest):
+    """Counts passes in a 2-player (LEFT/RIGHT) or 3-player (+FAR) passing drill."""
+    path = _resolve_local_video(req.video_filename)
+    if path is None:
+        raise HTTPException(
+            status_code=404, detail=f"Video '{req.video_filename}' not found."
+        )
+    cfg = DrillConfig(
+        num_players=req.players,
+        conf=req.conf,
+        debounce_frames=req.debounce_frames,
+        timeout_sec=req.timeout_sec,
+        far_y_ratio=req.far_y_ratio,
+        far_max_height_ratio=req.far_max_height_ratio,
+    )
+    if not Path(cfg.model_path).exists():
+        raise HTTPException(status_code=503, detail="Drill model best_5.pt is missing.")
+    return start_drill_job(
+        path,
+        DRILLS_DIR,
+        "/api/videos/drills",
+        cfg,
+        frame_stride=req.frame_stride,
+        max_duration=req.max_duration,
+    )
+
+
+@app.get("/api/drills/passing/{job_id}")
+def get_passing_drill(job_id: str):
+    job = get_drill_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Drill job '{job_id}' not found.")
     return job
 
 

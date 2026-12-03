@@ -182,3 +182,98 @@ def test_draw_pass_lines_marks_frame():
         faded, None, {"from_pos": [100.0, 200.0], "to_pos": [500.0, 200.0]}, 1, 1.0
     )
     assert not faded.any()  # display window over
+
+
+# --- perspective-aware threshold ---------------------------------------------
+
+WIDE_W, WIDE_H = 4096, 1000  # wide panorama
+
+
+def _wide_frame(holder_x, y, h_pct):
+    """Two small (far) players at y with box height ``h_pct`` %; ball at holder."""
+    p = lambda x: {
+        "class": "player",
+        "confidence": 0.9,
+        "x": x,
+        "y": y,
+        "w": 0.4,
+        "h": h_pct,
+    }
+    xa, xb = 40.0, 42.0  # 2% of 4096 = ~82 px apart
+    dets = [p(xa), p(xb)]
+    if holder_x is not None:
+        bx = {"A": xa, "B": xb}[holder_x]
+        dets.append(
+            {
+                "class": "football",
+                "confidence": 0.8,
+                "x": bx + 0.1,
+                "y": y + h_pct - 0.5,
+                "w": 0.1,
+                "h": 0.5,
+            }
+        )
+    return dets
+
+
+def _feed_wide(det, seq, y, h_pct):
+    out = []
+    for i, s in enumerate(seq):
+        ev = det.process(_wide_frame(s, y, h_pct), i * 0.1, WIDE_W, WIDE_H)
+        if ev:
+            out.append(ev)
+    return out
+
+
+def test_far_side_short_pixel_pass_counts_with_height_scaled_threshold():
+    # Far players are 3% tall (30 px); 82 px apart = ~2.7 player heights -> a pass,
+    # although it is only ~2% of the frame diagonal (old 4% rule rejected it).
+    det = PassDetector(sample_fps=10)
+    assert (
+        len(_feed_wide(det, ["A"] * 5 + [None] * 3 + ["B"] * 5, y=10.0, h_pct=3.0)) == 1
+    )
+
+
+def test_near_side_same_pixel_gap_is_not_a_pass():
+    # Near players are 30% tall (300 px); 82 px apart is a jitter / ID swap.
+    det = PassDetector(sample_fps=10)
+    assert _feed_wide(det, ["A"] * 5 + [None] * 3 + ["B"] * 5, y=60.0, h_pct=30.0) == []
+
+
+class _PerspectiveMapper:
+    """Fake calibration: metres per pixel grows towards the top (far side)."""
+
+    def image_to_pitch(self, pts):
+        p = np.asarray(pts, dtype=float).reshape(-1, 2)
+        scale = 0.01 + 0.09 * (1.0 - p[:, 1] / WIDE_H)  # 0.10 m/px far, 0.01 near
+        return np.stack([p[:, 0] * scale, p[:, 1] * 0.05], axis=1)
+
+    def pitch_to_image(self, pts):
+        return np.asarray(pts, dtype=float).reshape(-1, 2) * 10.0
+
+
+def test_calibrated_detector_uses_metres_and_reports_distance():
+    far = PassDetector(sample_fps=10, mapper=_PerspectiveMapper())
+    events = _feed_wide(far, ["A"] * 5 + [None] * 3 + ["B"] * 5, y=10.0, h_pct=3.0)
+    assert len(events) == 1 and events[0]["distance_m"] >= 3.0
+    near = PassDetector(sample_fps=10, mapper=_PerspectiveMapper())
+    # Same 82 px near the camera is < 3 m -> not a pass.
+    assert _feed_wide(near, ["A"] * 5 + [None] * 3 + ["B"] * 5, y=94.0, h_pct=3.0) == []
+
+
+def test_analytics_pass_event_conversion():
+    evt = {
+        "id": "m-3",
+        "type": "pass",
+        "timestamp": 12.5,
+        "team": 1,
+        "from_player": 4,
+        "to_player": 9,
+        "distance_m": 11.2,
+        "start": [10.0, 20.0],
+        "end": [20.0, 25.0],
+    }
+    out = video_annotator.analytics_pass_event(evt, _PerspectiveMapper(), 1000, 500)
+    assert out["from_pitch"] == [10.0, 20.0] and out["to_pitch"] == [20.0, 25.0]
+    assert out["from_pos"] == [100.0, 200.0] and out["to_xy"] == [0.2, 0.5]
+    assert out["distance_m"] == 11.2 and out["source"] == "match_analytics"

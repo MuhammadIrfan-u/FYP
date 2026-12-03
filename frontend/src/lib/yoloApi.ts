@@ -7,6 +7,7 @@ import type {
   CalibrationResult,
   DetectionBox,
   DetectionClass,
+  DrillJob,
   FoulEvent,
   FoulSummary,
   GoalLandmarksData,
@@ -81,7 +82,7 @@ export interface YOLOFrameAnalysisResult {
     player: number;
     football: number;
     'football goal': number;
-    'player with ball': number;
+    // Also referee / assistant_referee (improve_model_best.pt) via the index.
     [key: string]: number;
   };
   total_detections: number;
@@ -155,7 +156,7 @@ export async function checkYOLOStatus(): Promise<{
     const data = await res.json();
     return {
       ready: data.status === 'ready',
-      model_file: data.model_file || 'best_5.onnx',
+      model_file: data.model_file || 'improve_model_best.pt',
       format: data.format || 'onnx',
       classes: data.classes,
       foulModelLoaded: data.foul_model_loaded ?? false,
@@ -811,4 +812,49 @@ export async function fetchVideoAsFile(url: string, filename: string): Promise<F
   }
   const blob = await res.blob();
   return new File([blob], filename, { type: blob.type || 'video/mp4' });
+}
+
+// --- Standalone passing drills ---------------------------------------------
+
+export interface PassingDrillOptions {
+  players: 2 | 3;
+  conf?: number;
+  debounce_frames?: number;
+  timeout_sec?: number;
+  far_y_ratio?: number;
+  far_max_height_ratio?: number | null;
+  frame_stride?: number;
+  max_duration?: number | null;
+}
+
+function withDrillUrls(job: DrillJob): DrillJob {
+  return {
+    ...job,
+    video_url: job.video_url ? normalizeVideoUrl(job.video_url) : null,
+    csv_url: job.csv_url ? normalizeVideoUrl(job.csv_url) : null,
+    json_url: job.json_url ? normalizeVideoUrl(job.json_url) : null,
+  };
+}
+
+export async function startPassingDrill(
+  videoFilename: string,
+  options: PassingDrillOptions,
+): Promise<DrillJob> {
+  const res = await fetch(`${YOLO_API_BASE}/api/drills/passing`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ video_filename: videoFilename, ...options }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to start drill (${res.status}): ${await res.text()}`);
+  }
+  return withDrillUrls(await res.json());
+}
+
+export async function getPassingDrillJob(jobId: string): Promise<DrillJob> {
+  const res = await fetch(`${YOLO_API_BASE}/api/drills/passing/${jobId}`);
+  if (!res.ok) {
+    throw new Error(`Drill job lookup failed (${res.status})`);
+  }
+  return withDrillUrls(await res.json());
 }

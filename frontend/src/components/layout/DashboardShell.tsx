@@ -13,6 +13,7 @@ import { SyncTrainingView } from '@/components/pages/SyncTrainingView';
 import { MatchEventsView } from '@/components/pages/MatchEventsView';
 import { ReportsView } from '@/components/pages/ReportsView';
 import { SettingsView } from '@/components/pages/SettingsView';
+import { PassingDrillView } from '@/components/pages/PassingDrillView';
 import { CheckCircle2 } from 'lucide-react';
 
 export const DashboardShell: React.FC = () => {
@@ -36,6 +37,10 @@ export const DashboardShell: React.FC = () => {
         return <ReportsView />;
       case 'settings':
         return <SettingsView />;
+      case 'drill_two_player':
+        return <PassingDrillView key="drill-2p" players={2} />;
+      case 'drill_triangle':
+        return <PassingDrillView key="drill-3p" players={3} />;
       default:
         return <DashboardView />;
     }

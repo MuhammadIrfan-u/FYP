@@ -216,7 +216,9 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     'football goal': 0.35,
     'football': 0.30,
     'player': 0.25,
-    'player with ball': 0.25,
+    // improve_model_best.pt officials (drawn, never counted as players).
+    'referee': 0.25,
+    'assistant_referee': 0.25,
     // Foul model classes (sent with the same map; the backend splits it per model).
     'foul': 0.35,
     'fouling_player': 0.30,

@@ -151,7 +151,7 @@ export const AnalysisView: React.FC = () => {
 
   // Model connection status
   const [modelStatus, setModelStatus] = useState<'checking' | 'ready' | 'offline'>('checking');
-  const [modelName, setModelName] = useState<string>('best_5.onnx');
+  const [modelName, setModelName] = useState<string>('improve_model_best.pt');
 
   // Real-time detection state updated during video playback
   const [liveDetections, setLiveDetections] = useState<DetectionBox[]>([]);
@@ -159,13 +159,15 @@ export const AnalysisView: React.FC = () => {
     player: number;
     football: number;
     'football goal': number;
-    /** best_5 labels the ball carrier directly (class 3). */
-    'player with ball': number;
+    /** improve_model_best.pt also detects match officials (never counted as players). */
+    referee: number;
+    assistant_referee: number;
   }>({
     player: 0,
     football: 0,
     'football goal': 0,
-    'player with ball': 0,
+    referee: 0,
+    assistant_referee: 0,
   });
   const [inferenceLatency, setInferenceLatency] = useState<number>(36);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -241,7 +243,8 @@ export const AnalysisView: React.FC = () => {
         player: counts['player'] ?? 0,
         football: counts['football'] ?? (counts['ball'] ?? 0),
         'football goal': counts['football goal'] ?? (counts['goal'] ?? 0),
-        'player with ball': counts['player with ball'] ?? 0,
+        referee: counts['referee'] ?? 0,
+        assistant_referee: counts['assistant_referee'] ?? 0,
       });
       if (latencyMs) setInferenceLatency(latencyMs);
       if (possession) {
@@ -904,7 +907,6 @@ export const AnalysisView: React.FC = () => {
                   <span className="w-3.5 h-3.5 rounded-full bg-[#2563EB] shadow-xs" />
                   <div>
                     <span className="font-bold text-[#242424] block">Players</span>
-                    <span className="text-[10px] text-[#858585]">Class 2: player</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -920,7 +922,6 @@ export const AnalysisView: React.FC = () => {
                   <span className="w-3.5 h-3.5 rounded-full bg-[#D97706] shadow-xs" />
                   <div>
                     <span className="font-bold text-[#242424] block">Football</span>
-                    <span className="text-[10px] text-[#858585]">Class 0: football</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -936,7 +937,6 @@ export const AnalysisView: React.FC = () => {
                   <span className="w-3.5 h-3.5 rounded-full bg-[#DC2626] shadow-xs" />
                   <div>
                     <span className="font-bold text-[#242424] block">Football Goal</span>
-                    <span className="text-[10px] text-[#858585]">Class 1: football goal</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -946,21 +946,25 @@ export const AnalysisView: React.FC = () => {
                 </div>
               </div>
 
-              {/* 4. Player with Ball - best_5 labels the ball carrier directly */}
-              <div className="py-3 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-3.5 h-3.5 rounded-full bg-[#059669] shadow-xs" />
-                  <div>
-                    <span className="font-bold text-[#242424] block">Player with Ball</span>
-                    <span className="text-[10px] text-[#858585]">Class 3: player with ball</span>
+              {/* 4-5. Match officials (drawn, never counted as players) */}
+              {(
+                [
+                  ['referee', 'Referee'],
+                  ['assistant_referee', 'Assistant Referee'],
+                ] as const
+              ).map(([key, label]) => (
+                <div key={key} className="py-3 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-3.5 h-3.5 rounded-full bg-[#0891B2] shadow-xs" />
+                    <div>
+                      <span className="font-bold text-[#242424] block">{label}</span>
+                    </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-black text-lg text-[#059669]">
-                    {liveClassCounts['player with ball']}
+                  <span className="font-mono font-black text-lg text-[#0891B2]">
+                    {liveClassCounts[key]}
                   </span>
                 </div>
-              </div>
+              ))}
             </div>
           </div>
 
@@ -977,10 +981,11 @@ export const AnalysisView: React.FC = () => {
                     football: 0.3,
                     'football goal': 0.35,
                     player: 0.25,
-                    'player with ball': 0.25,
+                    referee: 0.25,
+                    assistant_referee: 0.25,
                   });
                   showToast(
-                    'Reset to recommended thresholds (Goal 35%, Football 30%, Player 25%, Player with Ball 25%)'
+                    'Reset to recommended thresholds (Goal 35%, Football 30%, Player 25%, Referees 25%)'
                   );
                 }}
                 className="flex items-center gap-1 text-[11px] text-[#858585] hover:text-[#242424] font-medium cursor-pointer transition-colors"
@@ -1002,7 +1007,7 @@ export const AnalysisView: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#DC2626]" />
                     <span className="font-bold text-[#242424]">Football Goal</span>
-                    <span className="text-[10px] text-[#858585]">Class 1</span>
+                    <span className="text-[10px] text-[#858585]">Class 2</span>
                   </div>
                   <span className="font-mono font-bold text-xs text-[#DC2626] bg-[#DC2626]/10 px-2 py-0.5 rounded">
                     {Math.round((classConfidences['football goal'] ?? 0.35) * 100)}%
@@ -1030,7 +1035,7 @@ export const AnalysisView: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#D97706]" />
                     <span className="font-bold text-[#242424]">Football (Ball)</span>
-                    <span className="text-[10px] text-[#858585]">Class 0</span>
+                    <span className="text-[10px] text-[#858585]">Class 1</span>
                   </div>
                   <span className="font-mono font-bold text-xs text-[#D97706] bg-[#D97706]/10 px-2 py-0.5 rounded">
                     {Math.round((classConfidences['football'] ?? 0.3) * 100)}%
@@ -1058,7 +1063,7 @@ export const AnalysisView: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB]" />
                     <span className="font-bold text-[#242424]">Player</span>
-                    <span className="text-[10px] text-[#858585]">Class 2</span>
+                    <span className="text-[10px] text-[#858585]">Class 3</span>
                   </div>
                   <span className="font-mono font-bold text-xs text-[#2563EB] bg-[#2563EB]/10 px-2 py-0.5 rounded">
                     {Math.round((classConfidences['player'] ?? 0.25) * 100)}%
@@ -1080,35 +1085,40 @@ export const AnalysisView: React.FC = () => {
                 </div>
               </div>
 
-              {/* 4. Player with Ball */}
-              <div className="p-3 rounded-xl bg-white border border-[#E8E3D8] space-y-1.5 shadow-2xs">
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#059669]" />
-                    <span className="font-bold text-[#242424]">Player with Ball</span>
-                    <span className="text-[10px] text-[#858585]">Class 3</span>
+              {/* 4-5. Match officials */}
+              {(
+                [
+                  ['referee', 'Referee', 'Class 4'],
+                  ['assistant_referee', 'Assistant Referee', 'Class 0'],
+                ] as const
+              ).map(([key, label, sub]) => (
+                <div key={key} className="p-3 rounded-xl bg-white border border-[#E8E3D8] space-y-1.5 shadow-2xs">
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#0891B2]" />
+                      <span className="font-bold text-[#242424]">{label}</span>
+                      <span className="text-[10px] text-[#858585]">{sub}</span>
+                    </div>
+                    <span className="font-mono font-bold text-xs text-[#0891B2] bg-[#0891B2]/10 px-2 py-0.5 rounded">
+                      {Math.round((classConfidences[key] ?? 0.25) * 100)}%
+                    </span>
                   </div>
-                  <span className="font-mono font-bold text-xs text-[#059669] bg-[#059669]/10 px-2 py-0.5 rounded">
-                    {Math.round((classConfidences['player with ball'] ?? 0.25) * 100)}%
-                  </span>
+                  <input
+                    type="range"
+                    min="0.05"
+                    max="0.95"
+                    step="0.05"
+                    value={classConfidences[key] ?? 0.25}
+                    onChange={(e) => updateClassConfidence(key, parseFloat(e.target.value))}
+                    className="w-full accent-[#0891B2] h-1.5 bg-[#E8E3D8] rounded-lg cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] text-[#858585] font-mono">
+                    <span>5% (Permissive)</span>
+                    <span className="font-semibold text-[#0891B2]">Recommended: 25%</span>
+                    <span>95% (Strict)</span>
+                  </div>
                 </div>
-                <input
-                  type="range"
-                  min="0.05"
-                  max="0.95"
-                  step="0.05"
-                  value={classConfidences['player with ball'] ?? 0.25}
-                  onChange={(e) =>
-                    updateClassConfidence('player with ball', parseFloat(e.target.value))
-                  }
-                  className="w-full accent-[#059669] h-1.5 bg-[#E8E3D8] rounded-lg cursor-pointer"
-                />
-                <div className="flex justify-between text-[10px] text-[#858585] font-mono">
-                  <span>5% (Permissive)</span>
-                  <span className="font-semibold text-[#059669]">Recommended: 25%</span>
-                  <span>95% (Strict)</span>
-                </div>
-              </div>
+              ))}
             </div>
 
             <div className="pt-2 border-t border-[#E8E3D8]">

@@ -6,7 +6,43 @@ export type PageId =
   | 'sync_training'
   | 'events'
   | 'reports'
-  | 'settings';
+  | 'settings'
+  | 'drill_two_player'
+  | 'drill_triangle';
+
+export interface DrillPass {
+  number: number;
+  src: string;
+  dst: string;
+  direction: string;
+  timestamp: number;
+  travel_sec: number | null;
+}
+
+export interface DrillSummary {
+  players: number;
+  total_passes: number;
+  counts: Record<string, number>;
+  avg_travel_sec: number | null;
+  duration_sec: number;
+  frames_processed: number;
+  passes: DrillPass[];
+}
+
+export interface DrillJob {
+  job_id: string;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  players: number;
+  video_filename: string;
+  progress: number | null;
+  frames_processed: number;
+  passes: DrillPass[];
+  summary: DrillSummary | null;
+  error: string | null;
+  video_url: string | null;
+  csv_url: string | null;
+  json_url: string | null;
+}
 
 export type DetectionClass =
   | 'player'
@@ -457,7 +493,8 @@ export interface MatchVideo {
     player?: number;
     football?: number;
     'football goal'?: number;
-    'player with ball'?: number;
+    referee?: number;
+    assistant_referee?: number;
     [key: string]: number | undefined;
   };
   modelConfidence: number;

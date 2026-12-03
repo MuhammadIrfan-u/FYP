@@ -134,7 +134,7 @@ def test_tile_windows_cover_wide_frame_with_overlap():
     assert wins[0][0] == 0 and wins[-1][1] == 4096
     for (a0, a1), (b0, _b1) in itertools.pairwise(wins):
         assert b0 < a1  # overlapping
-    assert tile_windows(1280, 720) == [(0, 1280)]
+    assert tile_windows(640, 480) == [(0, 640)]  # fits in one tile
 
 
 # ---------------------------------------------------------------------------
@@ -499,6 +499,12 @@ def test_worker_writes_match_logs_with_fake_detector(tmp_path, sample_video_path
     ):
         assert (tmp_path / name).exists(), name
     assert len((tmp_path / "players_log.csv").read_text().splitlines()) > 1
+    # Calibrated runs count passes once: job total == match stats completed passes.
+    team_passes = sum(
+        t.get("passes_completed", 0) for t in job["match_stats"]["teams"].values()
+    )
+    assert job["total_passes"] == team_passes
+    assert job["total_passes"] == sum(c["passes"] for c in job["chunks"])
 
 
 def test_background_annotate_requires_calibration(

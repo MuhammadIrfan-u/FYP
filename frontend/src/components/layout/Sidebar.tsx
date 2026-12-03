@@ -12,6 +12,8 @@ import {
   Settings,
   Sparkles,
   ChevronRight,
+  ArrowLeftRight,
+  Triangle,
 } from 'lucide-react';
 import { useFootball } from '@/context/FootballContext';
 import { PageId } from '@/types/football';
@@ -35,6 +37,16 @@ export const Sidebar: React.FC = () => {
     { id: 'events', label: 'Match Events', icon: Activity },
     { id: 'reports', label: 'Reports', icon: FileText },
     { id: 'settings', label: 'Settings', icon: Settings },
+  ];
+
+  const drillItems: NavItem[] = [
+    { id: 'drill_two_player', label: '2-Player Passing', icon: ArrowLeftRight, badge: '2P' },
+    { id: 'drill_triangle', label: '3-Player Triangle', icon: Triangle, badge: '3P' },
+  ];
+
+  const sections: Array<{ title: string; items: NavItem[] }> = [
+    { title: 'Main Navigation', items: navItems },
+    { title: 'Passing Drills', items: drillItems },
   ];
 
   const handleNavClick = (pageId: PageId) => {
@@ -81,10 +93,12 @@ export const Sidebar: React.FC = () => {
 
         {/* Navigation List */}
         <nav className="p-3 space-y-1 overflow-y-auto max-h-[calc(100vh-250px)]">
+          {sections.map((section) => (
+          <div key={section.title} className="space-y-1 pb-2">
           <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[#858585]">
-            Main Navigation
+            {section.title}
           </div>
-          {navItems.map((item) => {
+          {section.items.map((item) => {
             const Icon = item.icon;
             const isActive = activePage === item.id;
 
@@ -122,6 +136,8 @@ export const Sidebar: React.FC = () => {
               </button>
             );
           })}
+          </div>
+          ))}
         </nav>
       </div>
 

@@ -37,6 +37,18 @@ const GOAL_BANNER_DURATION_MS = 3500;
 const FOUL_BANNER_DURATION_MS = 2800;
 const CARRIER_GOLD = '#F5B700';
 
+/** Live frames go to the backend at full resolution (it tiles them at 640 px).
+ * Only frames beyond 4096 px are reduced, to keep the upload size sane. */
+const MAX_FRAME_SIDE = 4096;
+const FRAME_JPEG_QUALITY = 0.85;
+
+function fullResSize(w: number, h: number): { w: number; h: number } {
+  const ow = w || 640;
+  const oh = h || 360;
+  const scale = Math.min(1, MAX_FRAME_SIDE / Math.max(ow, oh));
+  return { w: Math.round(ow * scale), h: Math.round(oh * scale) };
+}
+
 function createSessionId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `live-${crypto.randomUUID()}`;
@@ -80,7 +92,7 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
   confidenceThreshold = 0.25,
   classConfidences,
   timeline,
-  modelName = 'best_5.onnx',
+  modelName = 'improve_model_best.pt',
   onDetectionsUpdate,
   onPossessionReset,
   onPlayStateChange,
@@ -233,19 +245,16 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
         const video = videoRef.current;
         const canvas = canvasRef.current || document.createElement('canvas');
 
-        // Downscale to 640px max width for ~30KB payload (50x speedup in network & decode)
-        const origW = video.videoWidth || 640;
-        const origH = video.videoHeight || 360;
-        const scale = Math.min(1, 640 / Math.max(origW, origH));
-        const targetW = Math.max(320, Math.round(origW * scale));
-        const targetH = Math.max(180, Math.round(origH * scale));
+        // Send the full-resolution frame: the backend cuts it into 640 px tiles
+        // (the model's training size), so far players stay large enough to detect.
+        const { w: targetW, h: targetH } = fullResSize(video.videoWidth, video.videoHeight);
 
         canvas.width = targetW;
         canvas.height = targetH;
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(video, 0, 0, targetW, targetH);
-          dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+          dataUrl = canvas.toDataURL('image/jpeg', FRAME_JPEG_QUALITY);
         }
       }
 
@@ -260,18 +269,14 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
         });
         if (img.width > 0) {
           const canvas = canvasRef.current || document.createElement('canvas');
-          const origW = img.width || 640;
-          const origH = img.height || 360;
-          const scale = Math.min(1, 640 / Math.max(origW, origH));
-          const targetW = Math.max(320, Math.round(origW * scale));
-          const targetH = Math.max(180, Math.round(origH * scale));
+          const { w: targetW, h: targetH } = fullResSize(img.width, img.height);
 
           canvas.width = targetW;
           canvas.height = targetH;
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(img, 0, 0, targetW, targetH);
-            dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+            dataUrl = canvas.toDataURL('image/jpeg', FRAME_JPEG_QUALITY);
           }
         }
       }
@@ -813,7 +818,7 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
               isPlaying ? 'bg-[#16A34A] animate-pulse' : 'bg-[#D97706]'
             }`}
           />
-          <span className="font-semibold text-[#242424]">Model: {modelName || 'best_5.onnx'}</span>
+          <span className="font-semibold text-[#242424]">Model: {modelName || 'improve_model_best.pt'}</span>
           <span>•</span>
           <span className="font-mono text-[#555555]">{lastLatencyMs}ms</span>
           <span>•</span>

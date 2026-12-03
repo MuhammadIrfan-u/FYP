@@ -84,15 +84,25 @@ class PassDetector:
         sample_fps: float = 10.0,
         min_hold_sec: float = 0.2,
         max_pass_gap_sec: float = 3.0,
-        min_pass_distance_ratio: float = 0.04,
+        min_pass_m: float = 3.0,
+        min_pass_height_ratio: float = 1.5,
         ball_reach_ratio: float = 0.9,
+        mapper: Any = None,
     ):
         # Confirm a new owner only after it holds the ball this long (debounce).
         self.min_hold_samples = max(1, round(min_hold_sec * sample_fps))
         # Ownership changes separated by more than this are not passes (loose ball).
         self.max_pass_gap_sec = max_pass_gap_sec
-        # Ball must travel >= this fraction of the frame diagonal (filters ID swaps).
-        self.min_pass_distance_ratio = min_pass_distance_ratio
+        # Minimum ball travel (filters ID swaps), perspective-aware either way:
+        # * calibrated (``mapper``): measured in pitch metres, same 3 m rule as
+        #   MatchAnalytics, so near and far passes are judged alike;
+        # * uncalibrated: in multiples of the two players' box heights (~1.8 m
+        #   each), so the pixel threshold shrinks for players far from the camera.
+        self.mapper = mapper
+        self.min_pass_m = min_pass_m
+        self.min_pass_height_ratio = min_pass_height_ratio
+        self.owner_last_h = 1.0
+        self._candidate_first_h = 1.0
         # Ball counts as "at the feet" within this many player-heights.
         self.ball_reach_ratio = ball_reach_ratio
         self.tracker = _PlayerTracker(max_age_frames=max(3, round(sample_fps)))
@@ -186,6 +196,7 @@ class PassDetector:
         if tid == self.owner:
             self._holder_is_owner = True
             self.owner_last_pos, self.owner_last_time = pos, timestamp
+            self.owner_last_h = holder["h"]
             self._candidate, self._candidate_count = None, 0
             return None
 
@@ -194,6 +205,7 @@ class PassDetector:
             self._candidate_count = 0
             self._candidate_first_time = timestamp
             self._candidate_first_pos = pos
+            self._candidate_first_h = holder["h"]
         self._candidate_count += 1
         if self._candidate_count < self.min_hold_samples:
             return None
@@ -202,12 +214,10 @@ class PassDetector:
         event = None
         if self.owner is not None and self.owner_last_pos is not None:
             gap = self._candidate_first_time - (self.owner_last_time or 0.0)
-            travel = math.hypot(
-                self._candidate_first_pos[0] - self.owner_last_pos[0],
-                self._candidate_first_pos[1] - self.owner_last_pos[1],
+            far_enough, distance_m = self._far_enough(
+                self.owner_last_pos, self._candidate_first_pos
             )
-            min_travel = self.min_pass_distance_ratio * math.hypot(frame_w, frame_h)
-            if 0.0 <= gap <= self.max_pass_gap_sec and travel >= min_travel:
+            if 0.0 <= gap <= self.max_pass_gap_sec and far_enough:
                 event = {
                     "from_player": self.owner,
                     "to_player": tid,
@@ -217,13 +227,28 @@ class PassDetector:
                     "from_pos": [round(v, 1) for v in self.owner_last_pos],
                     "to_pos": [round(v, 1) for v in self._candidate_first_pos],
                 }
+                if distance_m is not None:
+                    event["distance_m"] = round(distance_m, 2)
                 self.passes.append(event)
 
         self.owner = tid
         self._holder_is_owner = True
         self.owner_last_pos, self.owner_last_time = pos, timestamp
+        self.owner_last_h = holder["h"]
         self._candidate, self._candidate_count = None, 0
         return event
+
+    def _far_enough(
+        self, a: tuple[float, float], b: tuple[float, float]
+    ) -> tuple[bool, float | None]:
+        """Whether the ball travelled far enough between feet points ``a`` and ``b``."""
+        if self.mapper is not None:
+            pts = self.mapper.image_to_pitch([a, b])
+            dist_m = float(np.linalg.norm(pts[1] - pts[0]))
+            return dist_m >= self.min_pass_m, dist_m
+        travel = math.hypot(b[0] - a[0], b[1] - a[1])
+        ref_h = max((self.owner_last_h + self._candidate_first_h) / 2.0, 1.0)
+        return travel >= self.min_pass_height_ratio * ref_h, None
 
     def in_flight_line(
         self,

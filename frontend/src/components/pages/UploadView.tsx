@@ -60,7 +60,8 @@ export const UploadView: React.FC = () => {
     'football goal': 0.35,
     'football': 0.30,
     'player': 0.25,
-    'player with ball': 0.25,
+    'referee': 0.25,
+    'assistant_referee': 0.25,
     'foul': 0.35,
     'fouling_player': 0.30,
     'victim': 0.30,
@@ -177,7 +178,8 @@ export const UploadView: React.FC = () => {
       'football goal': classConfidences['football goal'] ?? 0.35,
       'football': classConfidences['football'] ?? 0.30,
       'player': classConfidences['player'] ?? 0.25,
-      'player with ball': classConfidences['player with ball'] ?? 0.25,
+      'referee': classConfidences['referee'] ?? 0.25,
+      'assistant_referee': classConfidences['assistant_referee'] ?? 0.25,
       'foul': classConfidences['foul'] ?? 0.35,
       'fouling_player': classConfidences['fouling_player'] ?? 0.30,
       'victim': classConfidences['victim'] ?? 0.30,
@@ -773,32 +775,39 @@ export const UploadView: React.FC = () => {
                     <div className="text-[9px] text-[#858585]">Discard players &lt; {Math.round((modalClassConfs['player'] ?? 0.25) * 100)}%</div>
                   </div>
 
-                  {/* Player with Ball */}
-                  <div className="p-3 rounded-xl bg-[#FAF8F4] border border-[#E8E3D8] space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-[#242424] flex items-center gap-1.5">
-                        <span>👟⚽</span> Player with Ball
-                      </span>
-                      <span className="font-mono font-bold text-[#9333EA] text-[11px]">
-                        {Math.round((modalClassConfs['player with ball'] ?? 0.25) * 100)}%
-                      </span>
+                  {/* Match officials */}
+                  {(
+                    [
+                      ['referee', 'Referee', 'referees'],
+                      ['assistant_referee', 'Assistant Referee', 'assistant referees'],
+                    ] as const
+                  ).map(([key, label, noun]) => (
+                    <div key={key} className="p-3 rounded-xl bg-[#FAF8F4] border border-[#E8E3D8] space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[#242424] flex items-center gap-1.5">
+                          <span>🟨</span> {label}
+                        </span>
+                        <span className="font-mono font-bold text-[#0891B2] text-[11px]">
+                          {Math.round((modalClassConfs[key] ?? 0.25) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.05"
+                        max="0.95"
+                        step="0.05"
+                        value={modalClassConfs[key] ?? 0.25}
+                        onChange={(e) =>
+                          setModalClassConfs((prev) => ({
+                            ...prev,
+                            [key]: parseFloat(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-[#0891B2] cursor-pointer"
+                      />
+                      <div className="text-[9px] text-[#858585]">Discard {noun} &lt; {Math.round((modalClassConfs[key] ?? 0.25) * 100)}%</div>
                     </div>
-                    <input
-                      type="range"
-                      min="0.05"
-                      max="0.95"
-                      step="0.05"
-                      value={modalClassConfs['player with ball'] ?? 0.25}
-                      onChange={(e) =>
-                        setModalClassConfs((prev) => ({
-                          ...prev,
-                          'player with ball': parseFloat(e.target.value),
-                        }))
-                      }
-                      className="w-full accent-[#9333EA] cursor-pointer"
-                    />
-                    <div className="text-[9px] text-[#858585]">Discard dribblers &lt; {Math.round((modalClassConfs['player with ball'] ?? 0.25) * 100)}%</div>
-                  </div>
+                  ))}
                 </div>
               </div>
             </div>

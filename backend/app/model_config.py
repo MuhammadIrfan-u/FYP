@@ -4,8 +4,10 @@ Kept in one place because swapping the model touches inference size, the class
 names every service filters on, and the per-class confidence defaults - which
 were previously hardcoded in seven files.
 
-The active model is ``best_5`` (classes ``football``, ``football goal``,
-``player``, ``player with ball``):
+The active model is ``improve_model_best.pt`` (tried first; see below). The
+standalone passing drills are the exception and always use ``best_5.pt``. The
+``best_5`` files (classes ``football``, ``football goal``, ``player``,
+``player with ball``) are the fallbacks:
 
 * ``best_5.pt`` is tried first and runs at 640, the size it was trained at. On
   real frames it finds ~18% more (small, distant) players than the ONNX export.
@@ -35,9 +37,11 @@ logger = logging.getLogger("model_config")
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 DEFAULT_MODEL_FILENAMES: tuple[str, ...] = (
+    # Main detector for the whole app (match analysis, passes, goals, live API).
+    # The standalone passing drills load best_5.pt on their own (drills/).
+    "improve_model_best.pt",
     "best_5.pt",
     "best_5.onnx",
-    "improve_model_best.pt",
 )
 
 MODEL_INPUT_SIZES: dict[str, int] = {

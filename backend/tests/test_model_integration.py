@@ -34,14 +34,14 @@ def _ball(x, y):
 # ---------------------------------------------------------------------------
 
 
-def test_best_5_is_the_active_model():
-    assert model_config.MODEL_FILENAMES[:2] == ("best_5.pt", "best_5.onnx")
-    assert "improve_model_best.pt" in model_config.MODEL_FILENAMES  # fallback
-    assert model_config.ACTIVE_MODEL_FILENAME == "best_5.pt"
+def test_improve_model_is_the_active_model():
+    assert model_config.MODEL_FILENAMES[0] == "improve_model_best.pt"
+    assert model_config.MODEL_FILENAMES[1:] == ("best_5.pt", "best_5.onnx")
+    assert model_config.ACTIVE_MODEL_FILENAME == "improve_model_best.pt"
 
 
 def test_inference_runs_at_the_active_models_size():
-    assert model_config.INFER_IMGSZ == 640  # best_5.pt training size
+    assert model_config.INFER_IMGSZ == 640  # improve_model_best.pt training size
 
 
 def test_static_onnx_export_always_runs_at_its_export_size():

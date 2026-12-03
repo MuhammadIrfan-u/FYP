@@ -12,6 +12,8 @@ import {
   Settings,
   X,
   Sparkles,
+  ArrowLeftRight,
+  Triangle,
 } from 'lucide-react';
 import { useFootball } from '@/context/FootballContext';
 import { PageId } from '@/types/football';
@@ -35,6 +37,17 @@ export const MobileDrawer: React.FC = () => {
     { id: 'events', label: 'Match Events', icon: Activity },
     { id: 'reports', label: 'Reports', icon: FileText },
     { id: 'settings', label: 'Settings', icon: Settings },
+  ];
+
+  const sections: Array<{ title: string; items: typeof navItems }> = [
+    { title: 'Main Navigation', items: navItems },
+    {
+      title: 'Passing Drills',
+      items: [
+        { id: 'drill_two_player', label: '2-Player Passing', icon: ArrowLeftRight, badge: '2P' },
+        { id: 'drill_triangle', label: '3-Player Triangle', icon: Triangle, badge: '3P' },
+      ],
+    },
   ];
 
   const handleNav = (id: PageId) => {
@@ -78,7 +91,12 @@ export const MobileDrawer: React.FC = () => {
 
           {/* Navigation Items */}
           <nav className="mt-4 space-y-1">
-            {navItems.map((item) => {
+            {sections.map((section) => (
+            <div key={section.title} className="space-y-1 pb-2">
+            <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[#858585]">
+              {section.title}
+            </div>
+            {section.items.map((item) => {
               const Icon = item.icon;
               const isActive = activePage === item.id;
               return (
@@ -103,6 +121,8 @@ export const MobileDrawer: React.FC = () => {
                 </button>
               );
             })}
+            </div>
+            ))}
           </nav>
         </div>
 
