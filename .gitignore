@@ -58,3 +58,6 @@ Thumbs.db
 !/README.md
 # Word lock files (~$name.docx)
 /~$*
+
+# Rebuilt locally with plan_ingest.py
+backend/Rag_Plans/chroma_db/

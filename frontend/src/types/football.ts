@@ -3,6 +3,7 @@ export type PageId =
   | 'upload'
   | 'analysis'
   | 'passes'
+  | 'training_plans'
   | 'sync_training'
   | 'events'
   | 'reports'
