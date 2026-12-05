@@ -80,7 +80,7 @@ const Rating: React.FC<{ r: ConeCircuitReport['rating'] }> = ({ r }) => (
   </div>
 );
 
-/** Cone drills: run to the cone and back (8 laps), shuttle sprint, pass at the cone. */
+/** Cone drills: 2-cone roundabout (8 laps), cone shuttle sprint, pass at the cone. */
 export const ConeDrillView: React.FC<{ kind: ConeDrillKind }> = ({ kind }) => {
   const guide = drillByPage(PAGE[kind])!;
   const Icon = guide.icon;
@@ -190,7 +190,7 @@ export const ConeDrillView: React.FC<{ kind: ConeDrillKind }> = ({ kind }) => {
             <span className="font-semibold text-[#242424] break-all">
               {file ? file.name : 'Choose a drill video'}
             </span>
-            <span>Fixed camera, cone visible at the start</span>
+            <span>Fixed camera, {ra ? 'both cones' : 'cone'} visible at the start</span>
           </button>
           <input
             ref={fileRef}
@@ -219,7 +219,7 @@ export const ConeDrillView: React.FC<{ kind: ConeDrillKind }> = ({ kind }) => {
           </button>
           {summary?.cone && (
             <p className="text-[11px] text-[#555555]">
-              Cone found: <span className="font-semibold capitalize">{summary.cone.colour}</span>
+              {ra ? '2 cones found' : 'Cone found'}: <span className="font-semibold capitalize">{summary.cone.colour}</span>
             </p>
           )}
           {error && (

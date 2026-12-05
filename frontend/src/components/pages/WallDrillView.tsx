@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { drillByPage } from '@/lib/drillCatalog';
 import { AlertTriangle, BrickWall, Download, Loader2, Play, UploadCloud } from 'lucide-react';
 import type { DrillJob, WallDrillSummary, WallRep } from '@/types/football';
 import { getPassingDrillJob, startWallDrill, uploadVideoToYOLO } from '@/lib/yoloApi';
@@ -118,7 +119,7 @@ export const WallDrillView: React.FC = () => {
           <BrickWall className="w-5 h-5" />
         </div>
         <div>
-          <h2 className="text-lg font-extrabold text-[#242424]">Wall Passing Drill</h2>
+          <h2 className="text-lg font-extrabold text-[#242424]">{drillByPage('drill_wall')?.title}</h2>
           <p className="text-xs text-[#858585]">
             One player passes the ball against a wall and controls the return. A rep counts when
             the ball leaves the player, goes away and comes back. A ball that does not come back in

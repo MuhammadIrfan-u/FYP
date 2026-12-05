@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { drillByPage } from '@/lib/drillCatalog';
 import {
   ArrowLeftRight,
   Download,
@@ -368,7 +369,7 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
         </div>
         <div>
           <h2 className="text-lg font-extrabold text-[#242424]">
-            {isTriangle ? '3-Player Triangle Passing Drill' : '2-Player Passing Drill'}
+            {drillByPage(isTriangle ? 'drill_triangle' : 'drill_two_player')?.title}
           </h2>
           <p className="text-xs text-[#858585]">
             {isTriangle
