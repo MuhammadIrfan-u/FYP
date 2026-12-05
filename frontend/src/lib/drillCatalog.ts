@@ -34,7 +34,7 @@ export const DRILL_GROUPS: Record<DrillGroup, { title: string; page: PageId; int
     title: 'Cone Drills',
     page: 'drills_cone',
     intro:
-      'Drills with one ball and one cone. The app finds the cone by its colour, so use a brightly coloured cone or flat disc marker (orange, yellow, red, lime or blue).',
+      'Drills with a ball and one or two cones. The app finds cones by their colour, so use brightly coloured cones or flat disc markers (orange, yellow, red, lime or blue).',
   },
 };
 
@@ -93,24 +93,24 @@ export const DRILLS: DrillGuide[] = [
   {
     page: 'drill_cone_circuit',
     group: 'cone',
-    title: 'Run to Cone & Back',
+    title: '2-Cone Roundabout',
     badge: '1P',
     icon: Repeat,
-    summary: 'Run from your start spot to the cone and back to the start. 8 laps.',
-    equipment: ['1 cone (tall or flat disc)', '1 ball (optional)', '1 player'],
+    summary: 'Dribble round the outside of two cones, one after the other (a figure of 8 or an oval). 8 laps.',
+    equipment: ['2 cones (tall or flat disc, same colour)', '1 ball', '1 player'],
     setup: [
-      'Place the cone 5–10 m from your start spot.',
-      'Stand still at the start spot for a second at the beginning: that spot is remembered.',
-      'Run (or dribble) to the cone and reach it.',
-      'Turn and run back to the start spot. That is one lap.',
-      'Repeat 8 times.',
+      'Put the two cones side by side, 3–6 m apart, across the camera view.',
+      'Start next to the left (or right) cone with the ball.',
+      'Dribble round the outside of the far cone.',
+      'Come back and go round the outside of the first cone. That is one lap.',
+      'Repeat 8 times without stopping. A figure of 8 or an oval both count.',
     ],
     filming: [
-      'The cone must be visible at the start of the video.',
-      'Film from the side with both the start spot and the cone in view.',
+      'Both cones must be visible at the start of the video.',
+      'Film from the front so the cones are left and right in the picture, with space around both.',
       ...COMMON_FILMING.slice(0, 1),
     ],
-    measures: ['Laps out of 8', 'Lap time (to the cone / turn / back)', 'Fatigue (later laps slower?)', 'Consistency', 'Ball control if dribbling', 'Rating'],
+    measures: ['Laps out of 8', 'Lap time (each half)', 'Fatigue (later laps slower?)', 'Consistency', 'Ball control', 'Rating'],
   },
   {
     page: 'drill_cone_shuttle',

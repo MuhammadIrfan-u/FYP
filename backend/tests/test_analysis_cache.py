@@ -20,8 +20,12 @@ def _run(video, uploads, key, calls):
         return _fake_detect(frame)
 
     job = va.create_annotation_job(
-        video_source_path=video, uploads_dir=uploads, chunk_duration_sec=1.0,
-        class_confidences={"player": 0.25}, detect_fn=detect, infer_fps=5.0,
+        video_source_path=video,
+        uploads_dir=uploads,
+        chunk_duration_sec=1.0,
+        class_confidences={"player": 0.25},
+        detect_fn=detect,
+        infer_fps=5.0,
         cache_key=key,
     )
     for _ in range(600):
@@ -46,7 +50,9 @@ def test_key_depends_on_content_only(tmp_path):
     s = {"infer_fps": 15.0, "classes": {"player": 0.25}}
     assert cache.cache_key(a, s) == cache.cache_key(renamed, s)  # name irrelevant
     assert cache.cache_key(a, s) != cache.cache_key(b, s)
-    assert cache.cache_key(a, s) != cache.cache_key(a, {**s, "infer_fps": 10.0})  # drills
+    assert cache.cache_key(a, s) != cache.cache_key(
+        a, {**s, "infer_fps": 10.0}
+    )  # drills
     # Match analysis: content only, so re-placed landmarks etc. reuse the run.
     assert cache.video_key(a) == cache.video_key(renamed) != cache.video_key(b)
 

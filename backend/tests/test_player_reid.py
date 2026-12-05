@@ -16,7 +16,7 @@ def _frame(players):
     """players: [(cx, cy, colour)] -> grey frame with a 30x80 box per player."""
     f = np.full((H, W, 3), 110, np.uint8)
     for cx, cy, col in players:
-        f[int(cy - 40): int(cy + 40), int(cx - 15): int(cx + 15)] = col
+        f[int(cy - 40) : int(cy + 40), int(cx - 15) : int(cx + 15)] = col
     return f
 
 

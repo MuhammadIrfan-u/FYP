@@ -10,7 +10,9 @@ from app.services.drill_jobs import process_wall_video, start_drill_job
 from drills.passing_drill import Detection
 from drills.wall_drill import WallDrillConfig, WallPassCounter, wall_report
 
-PLAYER = Detection("player", 0.9, (380, 100, 420, 300))  # 200 px tall, feet at (400, 300)
+PLAYER = Detection(
+    "player", 0.9, (380, 100, 420, 300)
+)  # 200 px tall, feet at (400, 300)
 FPS = 30
 
 
@@ -47,7 +49,9 @@ def test_counts_reps_side_and_return_time():
 def test_flicker_is_ignored_and_lost_ball_is_a_miss():
     blip = _ball_path([(1.0, AT), (0.05, WALL), (1.0, AT)])  # 1-2 bad frames
     assert len(_run(blip).reps) == 0
-    lost = _ball_path([(1.0, AT), (0.5, WALL), (5.0, None), (1.0, AT), (0.7, WALL), (1.0, AT)])
+    lost = _ball_path(
+        [(1.0, AT), (0.5, WALL), (5.0, None), (1.0, AT), (0.7, WALL), (1.0, AT)]
+    )
     c = _run(lost)
     assert len(c.misses) == 1 and len(c.reps) == 1
     assert c.best_streak == 1
@@ -62,7 +66,12 @@ def test_report_and_rating():
     assert rep["wall_sides"] == {"right": 6}
     assert rep["tempo"]["consistency_score"] >= 90
     assert 0 <= rep["rating"]["rating"] <= 10
-    assert set(rep["rating"]["parts"]) == {"accuracy", "return_speed", "first_touch", "rhythm"}
+    assert set(rep["rating"]["parts"]) == {
+        "accuracy",
+        "return_speed",
+        "first_touch",
+        "rhythm",
+    }
     empty = wall_report([], [], 10.0, 0)
     assert empty["reps"] == 0 and empty["success_pct"] is None
 
@@ -93,7 +102,11 @@ class BallModel:
             boxes.append([b[0] - 6, b[1] - 6, b[0] + 6, b[1] + 6])
             conf.append(0.8)
             cls.append(0)
-        return [SimpleNamespace(boxes=SimpleNamespace(xyxy=_T(boxes), conf=_T(conf), cls=_T(cls)))]
+        return [
+            SimpleNamespace(
+                boxes=SimpleNamespace(xyxy=_T(boxes), conf=_T(conf), cls=_T(cls))
+            )
+        ]
 
 
 def test_wall_job_end_to_end_and_cache(tmp_path):
@@ -111,8 +124,13 @@ def test_wall_job_end_to_end_and_cache(tmp_path):
 
     def run():
         return start_drill_job(
-            video, tmp_path / "drills", "/api/videos/drills", WallDrillConfig(),
-            model_loader=loader, run_async=False, process_fn=process_wall_video,
+            video,
+            tmp_path / "drills",
+            "/api/videos/drills",
+            WallDrillConfig(),
+            model_loader=loader,
+            run_async=False,
+            process_fn=process_wall_video,
         )
 
     job = run()

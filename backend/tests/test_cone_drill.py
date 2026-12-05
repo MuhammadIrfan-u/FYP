@@ -12,8 +12,12 @@ from drills.cone_drill import (
     ConeShuttleConfig,
     ConeTargetConfig,
     ConeTargetCounter,
+    RoundaboutConfig,
+    RoundaboutCounter,
     circuit_report,
     detect_cone,
+    detect_cones,
+    relocate_cones,
     target_report,
 )
 from drills.passing_drill import Detection
@@ -37,7 +41,9 @@ def test_detects_cone_and_ignores_shirt_inside_a_person():
     cone = detect_cone(frames, people)
     assert cone is not None and cone.colour == "orange"
     x1, y1, x2, y2 = cone.box
-    assert 375 <= x1 <= 385 and 245 <= y1 <= 255 and 415 <= x2 <= 425 and 295 <= y2 <= 305
+    assert (
+        375 <= x1 <= 385 and 245 <= y1 <= 255 and 415 <= x2 <= 425 and 295 <= y2 <= 305
+    )
     assert detect_cone([np.full((480, 800, 3), (40, 120, 40), np.uint8)]) is None
 
 
@@ -70,7 +76,10 @@ def test_circuit_counts_8_laps_with_circles():
     c = _run_circuit(ConeCircuitConfig(circle_deg=270), _circuit_path(8))
     assert len(c.laps) == 8 and not c.incomplete
     lap = c.laps[0].to_dict()
-    assert lap["circle_deg"] >= 300 and lap["direction"] in ("clockwise", "anticlockwise")
+    assert lap["circle_deg"] >= 300 and lap["direction"] in (
+        "clockwise",
+        "anticlockwise",
+    )
     assert 2.5 < lap["lap_sec"] < 4.5
     rep = circuit_report([x.to_dict() for x in c.laps], c.incomplete, 8, 30.0)
     assert rep["completed_target"] and rep["laps"] == 8
@@ -133,14 +142,25 @@ def test_cone_job_end_to_end(tmp_path):
             self.i = 0
 
         def __call__(self, frame, *a, **k):
-            if frame.shape[:2] != (480, 800):  # a tile: the full-frame pass has the player
-                return [SimpleNamespace(boxes=SimpleNamespace(
-                    xyxy=_T(np.zeros((0, 4))), conf=_T([]), cls=_T([])))]
+            if frame.shape[:2] != (
+                480,
+                800,
+            ):  # a tile: the full-frame pass has the player
+                return [
+                    SimpleNamespace(
+                        boxes=SimpleNamespace(
+                            xyxy=_T(np.zeros((0, 4))), conf=_T([]), cls=_T([])
+                        )
+                    )
+                ]
             x, y = pts[min(max(self.i, 0), len(pts) - 1)]
             self.i += 1
             box = [[x - 15, y - H, x + 15, y]]
-            return [SimpleNamespace(boxes=SimpleNamespace(
-                xyxy=_T(box), conf=_T([0.9]), cls=_T([2])))]
+            return [
+                SimpleNamespace(
+                    boxes=SimpleNamespace(xyxy=_T(box), conf=_T([0.9]), cls=_T([2]))
+                )
+            ]
 
     video = tmp_path / "cone.mp4"
     vw = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (800, 480))
@@ -159,10 +179,69 @@ def test_cone_job_end_to_end(tmp_path):
         return model
 
     job = start_drill_job(
-        video, tmp_path / "drills", "/api/videos/drills", ConeCircuitConfig(target_laps=2),
-        model_loader=loader, run_async=False, process_fn=process_cone_video,
+        video,
+        tmp_path / "drills",
+        "/api/videos/drills",
+        ConeCircuitConfig(target_laps=2),
+        model_loader=loader,
+        run_async=False,
+        process_fn=process_cone_video,
     )
     assert job["status"] == "completed", job["error"]
     s = job["summary"]
     assert s["drill"] == "cone_circuit" and s["cone"]["colour"] == "orange"
     assert s["total_reps"] == 2 and s["cone_report"]["completed_target"]
+
+
+def test_detects_two_cones_left_to_right():
+    f = np.full((480, 800, 3), (40, 120, 40), np.uint8)
+    for x in (250, 550):
+        tri = np.array([[x, 250], [x - 20, 300], [x + 20, 300]], np.int32)
+        cv2.fillPoly(f, [tri], (0, 140, 255))
+    cones = detect_cones([f] * 4, n=2)
+    assert len(cones) == 2
+    assert cones[0].base[0] < 300 and cones[1].base[0] > 500
+
+
+def test_roundabout_counts_figure_of_eight_laps():
+    left, right = (
+        Cone((240, 280, 260, 300), "orange"),
+        Cone((540, 280, 560, 300), "orange"),
+    )
+    c = RoundaboutCounter(RoundaboutConfig(target_laps=3), [left, right])
+    t = 0.0
+    # Figure of 8: centre x 400, the loops reach x = 180 and x = 620.
+    for _ in range(3):
+        for i in range(120):  # 4 s per lap
+            a = 2 * math.pi * i / 120
+            x, y = 400 + 220 * math.sin(a), 300 + 40 * math.sin(2 * a)
+            c.update(Detection("player", 0.9, (x - 15, y - H, x + 15, y)), (x, y), t)
+            t += 1 / FPS
+    # The first lap starts after the first cone is gone round, so 2 full laps.
+    assert len(c.laps) == 2
+    assert all(3.5 < lap.to_dict()["lap_sec"] < 4.5 for lap in c.laps)
+    # Running back and forth between the cones (never round the outside) = no laps.
+    c2 = RoundaboutCounter(RoundaboutConfig(), [left, right])
+    for i in range(300):
+        x = 400 + 120 * math.sin(i / 10)
+        c2.update(Detection("player", 0.9, (x - 15, 200, x + 15, 300)), None, i / FPS)
+    assert c2.laps == []
+
+
+def test_cone_is_followed_when_it_moves_and_kept_when_hidden():
+    def frame(x):
+        f = np.full((480, 800, 3), (40, 120, 40), np.uint8)
+        tri = np.array([[x, 250], [x - 20, 300], [x + 20, 300]], np.int32)
+        cv2.fillPoly(f, [tri], (0, 140, 255))
+        return f
+
+    cone = detect_cones([frame(400)], n=1)[0]
+    for _ in range(6):  # kicked 40 px to the right
+        relocate_cones(frame(440), [cone])
+    assert abs(cone.base[0] - 440) < 3
+    before = cone.box
+    assert (
+        relocate_cones(frame(440), [cone], [(400, 200, 480, 320)]) == 0
+    )  # player on it
+    assert cone.box == before
+    assert relocate_cones(frame(700), [cone]) == 0  # far blob: another object

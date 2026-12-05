@@ -164,6 +164,7 @@ export const ConeDrillView: React.FC<{ kind: ConeDrillKind }> = ({ kind }) => {
   const circuit = !isTarget ? (summary?.cone_report as ConeCircuitReport | undefined) : undefined;
   const target = isTarget ? (summary?.cone_report as ConeTargetReport | undefined) : undefined;
   const turnLabel = 'At the cone';
+  const ra = kind === 'cone_circuit'; // 2-cone roundabout: two halves, no turn phase
 
   return (
     <div className="space-y-6">
@@ -257,9 +258,9 @@ export const ConeDrillView: React.FC<{ kind: ConeDrillKind }> = ({ kind }) => {
               <div className="flex flex-col sm:flex-row gap-4">
                 <Rating r={circuit.rating} />
                 <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  <Stat name="To the cone" value={sec(circuit.phases.out_sec)} hint="average" />
-                  <Stat name={turnLabel} value={sec(circuit.phases.circle_sec)} hint="average" />
-                  <Stat name="Back to start" value={sec(circuit.phases.back_sec)} hint="average" />
+                  <Stat name={ra ? 'Round the far cone' : 'To the cone'} value={sec(circuit.phases.out_sec)} hint="average" />
+                  {!ra && <Stat name={turnLabel} value={sec(circuit.phases.circle_sec)} hint="average" />}
+                  <Stat name={ra ? 'Back round the first' : 'Back to start'} value={sec(circuit.phases.back_sec)} hint="average" />
                   <Stat
                     name="Fatigue"
                     value={circuit.fatigue_pct != null ? `${circuit.fatigue_pct > 0 ? '+' : ''}${circuit.fatigue_pct}%` : '-'}
@@ -394,9 +395,9 @@ export const ConeDrillView: React.FC<{ kind: ConeDrillKind }> = ({ kind }) => {
                       <th className="py-1.5">Lap</th>
                       <th>Start</th>
                       <th>Total</th>
-                      <th>Out</th>
-                      <th>{turnLabel}</th>
-                      <th>Back</th>
+                      <th>{ra ? '1st half' : 'Out'}</th>
+                      {!ra && <th>{turnLabel}</th>}
+                      <th>{ra ? '2nd half' : 'Back'}</th>
                       {laps.some((l) => l.direction !== 'none') && <th>Dir</th>}
                     </tr>
                   </thead>
@@ -407,7 +408,7 @@ export const ConeDrillView: React.FC<{ kind: ConeDrillKind }> = ({ kind }) => {
                         <td>{l.start_time.toFixed(1)}s</td>
                         <td className="font-semibold">{sec(l.lap_sec)}</td>
                         <td>{sec(l.out_sec)}</td>
-                        <td>{sec(l.circle_sec)}</td>
+                        {!ra && <td>{sec(l.circle_sec)}</td>}
                         <td>{sec(l.back_sec)}</td>
                         {laps.some((x) => x.direction !== 'none') && (
                           <td>{l.direction === 'clockwise' ? '↻' : l.direction === 'anticlockwise' ? '↺' : '-'}</td>

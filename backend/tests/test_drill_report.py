@@ -5,8 +5,15 @@ from drills.passing_drill import PassStateMachine
 
 
 def _p(n, src, dst, t, hold=0.5):
-    return {"number": n, "src": src, "dst": dst, "direction": f"{src} -> {dst}",
-            "timestamp": t, "travel_sec": 0.4, "hold_sec": hold}
+    return {
+        "number": n,
+        "src": src,
+        "dst": dst,
+        "direction": f"{src} -> {dst}",
+        "timestamp": t,
+        "travel_sec": 0.4,
+        "hold_sec": hold,
+    }
 
 
 def test_two_player_report_players_tempo_rallies():
@@ -34,8 +41,14 @@ def test_two_player_report_players_tempo_rallies():
 
 
 def test_triangle_rotations_and_far_share():
-    seq = [("LEFT", "RIGHT"), ("RIGHT", "FAR"), ("FAR", "LEFT"),
-           ("LEFT", "FAR"), ("FAR", "RIGHT"), ("RIGHT", "LEFT")]
+    seq = [
+        ("LEFT", "RIGHT"),
+        ("RIGHT", "FAR"),
+        ("FAR", "LEFT"),
+        ("LEFT", "FAR"),
+        ("FAR", "RIGHT"),
+        ("RIGHT", "LEFT"),
+    ]
     passes = [_p(i + 1, s, d, 2.0 * i) for i, (s, d) in enumerate(seq)]
     r = drill_report(passes, 30.0, 3)
     assert r["triangle"]["full_rotations"] == 2
@@ -88,7 +101,9 @@ def test_ball_travel_positions_and_ratings(tmp_path):
     pos = position_stats(track, 800, 400)
     assert pos["LEFT"]["stability"] == 100  # never moved
     paths = render_heatmaps(track, np.zeros((400, 800, 3), np.uint8), tmp_path, pos)
-    assert (tmp_path / paths["ball"]).exists() and (tmp_path / paths["players"]).exists()
+    assert (tmp_path / paths["ball"]).exists() and (
+        tmp_path / paths["players"]
+    ).exists()
 
     passes[0]["ball_travel_sec"] = flight
     r = drill_report(passes, 2.0, 2, positions=pos)

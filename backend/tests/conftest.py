@@ -185,3 +185,23 @@ def dummy_db(dummy_db_engine):
 def client(temp_uploads_dir, configured_mock_model, dummy_db):
     """FastAPI TestClient with isolated uploads, mocked model, and dummy in-memory DB."""
     return TestClient(main.app)
+
+
+_EXIT_STATUS = {"code": 0}
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _EXIT_STATUS["code"] = int(exitstatus)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    # Native libraries (torch / onnxruntime / OpenCV) can leave a C++ thread
+    # running that aborts the interpreter at shutdown ("terminate called
+    # without an active exception", exit 134) after every test passed. All
+    # reports (incl. coverage) are written by now, so exit with pytest's code.
+    import os
+
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(_EXIT_STATUS["code"])

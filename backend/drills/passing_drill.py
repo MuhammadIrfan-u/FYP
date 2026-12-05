@@ -48,8 +48,12 @@ class DrillConfig:
     possession_margin: float = 0.1  # merged: best must beat the next player by this
     # Depth checks: the ball must be at the player's feet, not rolling in front
     # of them nearer the camera (e.g. a LEFT <-> RIGHT pass passing the FAR man).
-    ball_max_below_feet: float = 0.35  # ball centre at most this x height below the feet
-    ball_max_size_ratio: float = 0.21  # ball diameter at most this x the player's height
+    ball_max_below_feet: float = (
+        0.35  # ball centre at most this x height below the feet
+    )
+    ball_max_size_ratio: float = (
+        0.21  # ball diameter at most this x the player's height
+    )
     timeout_sec: float = 3.0  # no possession for this long -> reset
     far_y_ratio: float = 0.65  # FAR if feet (y2) above frame_height * ratio
     far_max_height_ratio: float | None = (
@@ -115,7 +119,9 @@ class TriangleZones:
         for d in sorted(dets, key=lambda d: -d.conf):
             w = d.box[2] - d.box[0]
             for g in groups:
-                if abs(self._cx(g[0]) - self._cx(d)) < 0.6 * max(w, g[0].box[2] - g[0].box[0]):
+                if abs(self._cx(g[0]) - self._cx(d)) < 0.6 * max(
+                    w, g[0].box[2] - g[0].box[0]
+                ):
                     g.append(d)
                     break
             else:
@@ -131,7 +137,9 @@ class TriangleZones:
             for role, g in zip(self.ROLES, main, strict=True):
                 x = self._cx(g[0])
                 old = self.anchors.get(role)
-                self.anchors[role] = x if old is None else old + self.smoothing * (x - old)
+                self.anchors[role] = (
+                    x if old is None else old + self.smoothing * (x - old)
+                )
                 for d in g:
                     roles[id(d)] = role
             people = people[3:]
@@ -140,14 +148,19 @@ class TriangleZones:
             if len(self.anchors) == 3:
                 role = min(self.anchors, key=lambda r: abs(self.anchors[r] - x))
             else:  # not seen all three yet: thirds of the frame
-                role = LEFT if x < frame_w / 3 else RIGHT if x > 2 * frame_w / 3 else FAR
+                role = (
+                    LEFT if x < frame_w / 3 else RIGHT if x > 2 * frame_w / 3 else FAR
+                )
             for d in g:
                 roles[id(d)] = role
         return roles
 
 
 def assign_zones(
-    dets: list[Detection], frame_w: int, frame_h: int, cfg: DrillConfig,
+    dets: list[Detection],
+    frame_w: int,
+    frame_h: int,
+    cfg: DrillConfig,
     tri: TriangleZones | None = None,
 ) -> dict[int, str]:
     """``id(det) -> zone``: by player order for 3 players, centre line for 2."""
@@ -170,8 +183,12 @@ class BallPossession:
         self.hist: list[tuple[float, tuple[float, float]]] = []
 
     def __call__(
-        self, dets: list[Detection], zones: dict[int, str],
-        ball: tuple[float, float] | None, t: float, frame_w: int,
+        self,
+        dets: list[Detection],
+        zones: dict[int, str],
+        ball: tuple[float, float] | None,
+        t: float,
+        frame_w: int,
     ) -> Detection | None:
         if self.cfg.possession == "label":
             return pick_possessor(dets)
@@ -198,11 +215,15 @@ class BallPossession:
             dist = math.hypot(dx, dy)
             if not ball_at_feet_depth(d, ball, self.cfg):
                 continue
-            if dist < bw * self.cfg.ball_near_ratio and (best_d is None or dist < best_d):
+            if dist < bw * self.cfg.ball_near_ratio and (
+                best_d is None or dist < best_d
+            ):
                 best, best_d = d, dist
         return best
 
-    def _ball_fast(self, ball: tuple[float, float] | None, t: float, frame_w: int) -> bool:
+    def _ball_fast(
+        self, ball: tuple[float, float] | None, t: float, frame_w: int
+    ) -> bool:
         if ball is None:
             return False
         self.hist.append((t, ball))
@@ -214,8 +235,12 @@ class BallPossession:
         return speed > self.cfg.ball_max_speed
 
     def _merged(
-        self, dets: list[Detection], zones: dict[int, str],
-        ball: tuple[float, float] | None, t: float, frame_w: int,
+        self,
+        dets: list[Detection],
+        zones: dict[int, str],
+        ball: tuple[float, float] | None,
+        t: float,
+        frame_w: int,
     ) -> Detection | None:
         """Ball position and the possession model's label, combined per player."""
         if self._ball_fast(ball, t, frame_w):
@@ -232,7 +257,11 @@ class BallPossession:
             if ball is not None and prox <= 0:
                 continue  # ball visible but not at this player's feet
             # Ball unseen: the possession model's label decides on its own.
-            score = label if ball is None else cfg.ball_weight * prox + (1 - cfg.ball_weight) * label
+            score = (
+                label
+                if ball is None
+                else cfg.ball_weight * prox + (1 - cfg.ball_weight) * label
+            )
             role = zones.get(id(d), str(id(d)))
             if role not in best or score > best[role][0]:
                 best[role] = (score, d)
@@ -241,7 +270,10 @@ class BallPossession:
         ranked = sorted(best.values(), key=lambda sd: -sd[0])
         top_score, top = ranked[0]
         runner_up = ranked[1][0] if len(ranked) > 1 else 0.0
-        if top_score < cfg.possession_min_score or top_score - runner_up < cfg.possession_margin:
+        if (
+            top_score < cfg.possession_min_score
+            or top_score - runner_up < cfg.possession_margin
+        ):
             return None  # nobody clearly has it
         return top
 
@@ -295,7 +327,11 @@ class PassStateMachine:
             if self.last_seen_t is not None and t - self.last_seen_t > self.timeout_sec:
                 # dropped / out of bounds: the rally ends here
                 self.breakdowns.append(round(self.last_seen_t, 3))
-                self.last_possessor, self.last_seen_t, self.held_since_t = None, None, None
+                self.last_possessor, self.last_seen_t, self.held_since_t = (
+                    None,
+                    None,
+                    None,
+                )
             return None
 
         if zone == self.candidate:
@@ -357,7 +393,9 @@ def pick_ball(dets: list[Detection]) -> BallPos | None:
     return BallPos((x1 + x2) / 2, (y1 + y2) / 2, ((x2 - x1) + (y2 - y1)) / 2)
 
 
-def ball_at_feet_depth(d: Detection, ball: tuple[float, float], cfg: DrillConfig) -> bool:
+def ball_at_feet_depth(
+    d: Detection, ball: tuple[float, float], cfg: DrillConfig
+) -> bool:
     """False when the ball is clearly nearer the camera than this player.
 
     A ball at someone's feet sits on their ground line and looks about as big as
@@ -372,9 +410,13 @@ def ball_at_feet_depth(d: Detection, ball: tuple[float, float], cfg: DrillConfig
     return not (size and size / height > cfg.ball_max_size_ratio)
 
 
-def run_inference_all(model, frame, cfg: DrillConfig) -> tuple[list[Detection], tuple[float, float] | None]:
+def run_inference_all(
+    model, frame, cfg: DrillConfig
+) -> tuple[list[Detection], tuple[float, float] | None]:
     """Players (at ``cfg.conf``) and the ball position from one model pass."""
-    res = model(frame, imgsz=cfg.imgsz, conf=min(cfg.conf, BALL_MIN_CONF), verbose=False)[0]
+    res = model(
+        frame, imgsz=cfg.imgsz, conf=min(cfg.conf, BALL_MIN_CONF), verbose=False
+    )[0]
     if res.boxes is None:
         return [], None
     names = model.names
@@ -409,7 +451,11 @@ def run_inference(model, frame, cfg: DrillConfig) -> list[Detection]:
 
 
 def draw_overlay(
-    frame, dets, possessor, sm: PassStateMachine, cfg: DrillConfig,
+    frame,
+    dets,
+    possessor,
+    sm: PassStateMachine,
+    cfg: DrillConfig,
     zones: dict[int, str] | None = None,
 ) -> None:
     h, w = frame.shape[:2]
@@ -545,8 +591,12 @@ def main():
     p.add_argument("--model", default=DEFAULT_MODEL)
     p.add_argument("--players", type=int, choices=(2, 3), default=2)
     p.add_argument("--conf", type=float, default=0.3)
-    p.add_argument("--debounce", type=int, default=4, help="frames (used with --debounce-sec 0)")
-    p.add_argument("--debounce-sec", type=float, default=0.4, help="seconds; 0 = use --debounce")
+    p.add_argument(
+        "--debounce", type=int, default=4, help="frames (used with --debounce-sec 0)"
+    )
+    p.add_argument(
+        "--debounce-sec", type=float, default=0.4, help="seconds; 0 = use --debounce"
+    )
     p.add_argument("--timeout", type=float, default=3.0)
     p.add_argument(
         "--far-y", type=float, default=0.65, help="FAR line as fraction of frame height"

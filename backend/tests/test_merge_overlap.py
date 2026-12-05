@@ -23,7 +23,9 @@ def _clip(path, bgr):
 
 @pytest.fixture
 def clips(tmp_path):
-    return _clip(tmp_path / "a.mp4", (0, 0, 220)), _clip(tmp_path / "b.mp4", (220, 0, 0))
+    return _clip(tmp_path / "a.mp4", (0, 0, 220)), _clip(
+        tmp_path / "b.mp4", (220, 0, 0)
+    )
 
 
 def test_plan_without_overlap_is_plain_side_by_side(clips):
@@ -55,9 +57,7 @@ def test_plan_vertical_offset_uses_overlay_and_is_clamped(clips):
 
 def test_merged_video_has_overlap_removed(clips, tmp_path):
     out = tmp_path / "merged.mp4"
-    res = vs.merge_side_by_side_video(
-        *clips, out, target_height=H, overlap_ratio=0.25
-    )
+    res = vs.merge_side_by_side_video(*clips, out, target_height=H, overlap_ratio=0.25)
     assert res["success"], res.get("error")
     cap = cv2.VideoCapture(str(out))
     ok, frame = cap.read()

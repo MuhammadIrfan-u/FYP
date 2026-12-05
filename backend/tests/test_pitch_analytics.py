@@ -172,7 +172,10 @@ def test_dragging_a_line_bends_the_mapping_through_the_drop_point():
 
 def test_bend_on_an_existing_landmark_spot_does_not_crash():
     base = _scale_points(EIGHT)
-    pts = [*base, _bend("bend_b", (52.5, 34.0), (527, 343))]  # same pitch spot as centre
+    pts = [
+        *base,
+        _bend("bend_b", (52.5, 34.0), (527, 343)),
+    ]  # same pitch spot as centre
     m = build_mapper_from_landmarks(pts, IMG_W, IMG_H)
     assert np.isfinite(m.pitch_to_image([[52.5, 34.0]])).all()
 
@@ -580,9 +583,31 @@ def test_pass_map_keeps_passes_with_positions_only():
     from app.services.match_analytics import pass_map
 
     events = [
-        {"id": "a", "type": "pass", "timestamp": 3.0, "team": 1, "start": [10, 20], "end": [30, 25]},
-        {"id": "b", "type": "interception", "timestamp": 9.5, "team": 2, "start": [40, 30], "end": [50, 10]},
-        {"id": "c", "type": "pass", "timestamp": 12.0, "team": 1, "start": [1, 1], "end": [2, 2], "completed": False},
+        {
+            "id": "a",
+            "type": "pass",
+            "timestamp": 3.0,
+            "team": 1,
+            "start": [10, 20],
+            "end": [30, 25],
+        },
+        {
+            "id": "b",
+            "type": "interception",
+            "timestamp": 9.5,
+            "team": 2,
+            "start": [40, 30],
+            "end": [50, 10],
+        },
+        {
+            "id": "c",
+            "type": "pass",
+            "timestamp": 12.0,
+            "team": 1,
+            "start": [1, 1],
+            "end": [2, 2],
+            "completed": False,
+        },
         {"id": "d", "type": "pass", "timestamp": 15.0, "team": 1},  # no positions
         {"id": "e", "type": "foul", "timestamp": 4.0, "start": [5, 5], "end": [5, 5]},
     ]

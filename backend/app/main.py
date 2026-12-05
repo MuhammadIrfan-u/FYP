@@ -1195,7 +1195,9 @@ def start_background_annotation(
     # as the run goes (so each finished 5 s chunk's logs survive a stop/crash),
     # and a re-run of the same video reuses them instead of running the model.
     detect_fn = _make_detect_fn(confidence_threshold, parsed_class_confidences)
-    foul_fn = (lambda frame: run_foul_model(frame, foul_confidences)) if run_fouls else None
+    foul_fn = (
+        (lambda frame: run_foul_model(frame, foul_confidences)) if run_fouls else None
+    )
     detection_logs = []
     if target_video_path is not None and target_video_path.exists():
         try:
@@ -1205,14 +1207,22 @@ def start_background_annotation(
                 "confidence_threshold": confidence_threshold,
                 "class_confidences": parsed_class_confidences,
             }
-            main_log = analysis_cache.DetectionLog(analysis_cache.detection_log_path(
-                UPLOADS_DIR, target_video_path, det_settings, "main"))
+            main_log = analysis_cache.DetectionLog(
+                analysis_cache.detection_log_path(
+                    UPLOADS_DIR, target_video_path, det_settings, "main"
+                )
+            )
             detect_fn = main_log.wrap(detect_fn)
             detection_logs.append(main_log)
             if foul_fn is not None:
-                foul_log = analysis_cache.DetectionLog(analysis_cache.detection_log_path(
-                    UPLOADS_DIR, target_video_path,
-                    {"foul_confidences": foul_confidences}, "fouls"))
+                foul_log = analysis_cache.DetectionLog(
+                    analysis_cache.detection_log_path(
+                        UPLOADS_DIR,
+                        target_video_path,
+                        {"foul_confidences": foul_confidences},
+                        "fouls",
+                    )
+                )
                 foul_fn = foul_log.wrap(foul_fn)
                 detection_logs.append(foul_log)
             logger.info(
@@ -1643,7 +1653,9 @@ def start_wall_drill(req: WallDrillRequest):
             status_code=404, detail=f"Video '{req.video_filename}' not found."
         )
     if req.away_ratio <= req.near_ratio:
-        raise HTTPException(status_code=422, detail="away_ratio must be above near_ratio.")
+        raise HTTPException(
+            status_code=422, detail="away_ratio must be above near_ratio."
+        )
     cfg = WallDrillConfig(
         conf=req.conf,
         debounce_sec=req.debounce_sec,
@@ -1666,7 +1678,9 @@ def start_wall_drill(req: WallDrillRequest):
 
 class ConeDrillRequest(BaseModel):
     video_filename: str
-    drill: str = Field("cone_circuit", pattern="^(cone_circuit|cone_shuttle|cone_target)$")
+    drill: str = Field(
+        "cone_circuit", pattern="^(cone_circuit|cone_shuttle|cone_target)$"
+    )
     target_laps: int = Field(8, ge=1, le=50)
     frame_stride: int = Field(1, ge=1, le=10)
     max_duration: float | None = Field(None, gt=0)
@@ -1674,9 +1688,9 @@ class ConeDrillRequest(BaseModel):
 
 @app.post("/api/drills/cone")
 def start_cone_drill(req: ConeDrillRequest):
-    """Cone drills: circuit (run + circle + back), shuttle (sprint + turn), pass at the cone."""
+    """Cone drills: 2-cone roundabout (cone_circuit), shuttle, pass at the cone."""
     from app.services.drill_jobs import process_cone_video
-    from drills.cone_drill import ConeCircuitConfig, ConeShuttleConfig, ConeTargetConfig
+    from drills.cone_drill import ConeShuttleConfig, ConeTargetConfig, RoundaboutConfig
 
     path = _resolve_local_video(req.video_filename)
     if path is None:
@@ -1688,7 +1702,7 @@ def start_cone_drill(req: ConeDrillRequest):
     elif req.drill == "cone_shuttle":
         cfg = ConeShuttleConfig(target_laps=req.target_laps)
     else:
-        cfg = ConeCircuitConfig(target_laps=req.target_laps)
+        cfg = RoundaboutConfig(target_laps=req.target_laps)  # round both cones
     if not Path(cfg.model_path).exists():
         raise HTTPException(status_code=503, detail="Drill model best_5.pt is missing.")
     return start_drill_job(

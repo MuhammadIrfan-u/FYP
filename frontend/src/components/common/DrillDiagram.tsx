@@ -166,20 +166,18 @@ const DIAGRAMS: Partial<Record<PageId, React.ReactNode>> = {
   ),
   drill_cone_circuit: (
     <>
-      <Player x={48} y={82} color={C.a} label="P" />
-      <circle cx={48} cy={82} r={19} fill="none" stroke="white" strokeDasharray="3 3" opacity={0.7} />
-      <Note x={48} y={118}>start spot</Note>
-      <ConeShape x={262} y={80} />
-      <Arrow d="M70,72 L244,72" run />
-      <path d="M248,74 q12,8 0,16" fill="none" stroke={C.run} strokeWidth={2.2} />
-      <Arrow d="M244,92 L70,92" run />
-      <Step x={22} y={56} n={2} />
-      <Step x={150} y={58} n={3} />
-      <Step x={150} y={108} n={4} />
-      <Step x={262} y={118} n={1} />
-      <Step x={292} y={60} n={5} />
-      <Note x={160} y={20}>5–10 m · to the cone and back · ×8</Note>
-      <Camera x={150} />
+      <ConeShape x={110} y={86} />
+      <ConeShape x={210} y={86} />
+      <path d="M110,58 C150,58 170,114 210,114 C262,114 262,58 210,58 C170,58 150,114 110,114 C58,114 58,58 106,58"
+        fill="none" stroke={C.run} strokeWidth={2.2} markerEnd="url(#dd-arrow-run)" />
+      <Player x={62} y={86} color={C.a} label="P" />
+      <Ball x={78} y={100} />
+      <Step x={110} y={130} n={1} />
+      <Step x={40} y={60} n={2} />
+      <Step x={268} y={86} n={3} />
+      <Step x={52} y={120} n={4} />
+      <Note x={160} y={20}>3–6 m apart · round the outside of both · ×8</Note>
+      <Camera x={160} />
     </>
   ),
   drill_cone_shuttle: (

@@ -117,8 +117,8 @@ def find_cone_candidates(
                 continue  # flat stripe (line, banner); flat disc cones are ~0.3-0.5
             solidity = area / max(1.0, cv2.contourArea(cv2.convexHull(c)))
             # Cones: solid, a bit taller than wide, wider at the bottom.
-            bottom = mask[y + bh * 2 // 3: y + bh, x: x + bw].mean()
-            top = mask[y: y + max(1, bh // 3), x: x + bw].mean()
+            bottom = mask[y + bh * 2 // 3 : y + bh, x : x + bw].mean()
+            top = mask[y : y + max(1, bh // 3), x : x + bw].mean()
             # Taper: a cone fills much more of its bottom third than its top third.
             taper = max(0.0, (bottom - top) / max(1.0, bottom))
             shape = min(1.0, aspect) * solidity * (0.25 + taper)
@@ -144,11 +144,88 @@ def detect_cone(
     med = np.median(centres, axis=0)
     sizes = np.array([b[3] - b[1] for b, _ in picks])
     tol = max(10.0, 1.5 * float(np.median(sizes)))
-    keep = [p for p, c in zip(picks, centres, strict=True) if np.hypot(*(c - med)) <= tol]
+    keep = [
+        p for p, c in zip(picks, centres, strict=True) if np.hypot(*(c - med)) <= tol
+    ]
     boxes = np.array([b for b, _ in keep])
     colours = [c for _, c in keep]
     box = tuple(float(v) for v in np.median(boxes, axis=0))
     return Cone(box, max(set(colours), key=colours.count))
+
+
+def detect_cones(
+    frames: list[np.ndarray],
+    people_per_frame: list[list[tuple]] | None = None,
+    n: int = 2,
+) -> list[Cone]:
+    """The n strongest static cones over a few frames, sorted left to right."""
+    clusters: list[dict[str, Any]] = []  # {"c": centre, "w": width, "score", "picks"}
+    for i, f in enumerate(frames):
+        people = people_per_frame[i] if people_per_frame else None
+        best: dict[int, tuple] = {}  # best candidate per cluster in this frame
+        for score, box, colour in find_cone_candidates(f, people):
+            c = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+            w = box[2] - box[0]
+            for k, cl in enumerate(clusters):
+                if math.dist(c, cl["c"]) <= max(15.0, 0.8 * max(w, cl["w"])):
+                    break
+            else:
+                clusters.append({"c": c, "w": w, "score": 0.0, "picks": []})
+                k = len(clusters) - 1
+            if k not in best or score > best[k][0]:
+                best[k] = (score, box, colour)
+        for k, (score, box, colour) in best.items():
+            clusters[k]["score"] += score
+            clusters[k]["picks"].append((box, colour))
+    top = sorted(clusters, key=lambda cl: -cl["score"])[:n]
+    cones = []
+    for cl in top:
+        boxes = np.array([b for b, _ in cl["picks"]])
+        colours = [c for _, c in cl["picks"]]
+        box = tuple(float(v) for v in np.median(boxes, axis=0))
+        cones.append(Cone(box, max(set(colours), key=colours.count)))
+    return sorted(cones, key=lambda c: c.base[0])
+
+
+def relocate_cones(
+    frame: np.ndarray,
+    cones: list[Cone],
+    people: list[tuple[float, float, float, float]] | None = None,
+    smooth: float = 0.5,
+) -> int:
+    """Find each cone again in this frame and move it there (in place).
+
+    Cones get kicked, nudged or the camera shifts, so the drills keep looking.
+    Only blobs of the cone's own colour near its last spot count; a cone hidden
+    by the player (or not seen) keeps its last position. Returns how many moved.
+    """
+    cands = find_cone_candidates(frame, people)
+    taken: set[int] = set()
+    moved = 0
+    for cone in cones:
+        w = cone.box[2] - cone.box[0]
+        reach = 3.0 * max(w, cone.height) + 20.0
+        best, best_d = None, reach
+        for i, (_, box, colour) in enumerate(cands):
+            if i in taken or colour != cone.colour:
+                continue
+            c = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+            bw = box[2] - box[0]
+            if not 0.4 * w <= bw <= 2.5 * w:  # a fragment or another big blob
+                continue
+            d = math.dist(c, cone.centre)
+            if d < best_d:
+                best, best_d = i, d
+        if best is None:
+            continue
+        taken.add(best)
+        box = cands[best][1]
+        cone.box = tuple(
+            float(smooth * old + (1 - smooth) * new)
+            for old, new in zip(cone.box, box, strict=True)
+        )
+        moved += 1
+    return moved
 
 
 # ----------------------------------------------------------------------------
@@ -183,8 +260,13 @@ def _consistency(xs: list[float]) -> int | None:
 
 def _verdict(score: float) -> str:
     return (
-        "excellent" if score >= 8 else "good" if score >= 6.5
-        else "average" if score >= 5 else "needs work"
+        "excellent"
+        if score >= 8
+        else "good"
+        if score >= 6.5
+        else "average"
+        if score >= 5
+        else "needs work"
     )
 
 
@@ -355,8 +437,11 @@ class ConeCircuitCounter:
                     since,
                     abs(self.angle_sum),
                     # Image y points down, so a positive angle sum is clockwise on screen.
-                    "none" if self.cfg.circle_deg <= 0
-                    else "clockwise" if self.angle_sum > 0 else "anticlockwise",
+                    "none"
+                    if self.cfg.circle_deg <= 0
+                    else "clockwise"
+                    if self.angle_sum > 0
+                    else "anticlockwise",
                     _mean(self.circle_dists),
                     self.ball_near / self.ball_frames if self.ball_frames else None,
                 )
@@ -376,12 +461,130 @@ class ConeCircuitCounter:
         self.ball_frames = self.ball_near = 0
 
 
+# ----------------------------------------------------------------------------
+# Drill: 2-cone roundabout (dribble around both cones, e.g. a figure of 8)
+# ----------------------------------------------------------------------------
+
+LEFT_SIDE, RIGHT_SIDE = "LEFT", "RIGHT"
+
+
+@dataclass
+class RoundaboutConfig(ConeCircuitConfig):
+    drill: str = "cone_roundabout"
+    # Past a cone's outer side by this share of the cone gap = went round it.
+    outside_ratio: float = 0.07
+
+
+@dataclass
+class RoundaboutCounter:
+    """A lap = round the outside of one cone, then the other, and back again."""
+
+    cfg: RoundaboutConfig
+    cones: list[Cone]  # left, right
+    side: str | None = None  # last cone gone round
+    start_side: str | None = None
+    candidate: str | None = None
+    candidate_since: float = 0.0
+    lap_start: float | None = None
+    half_t: float | None = None  # went round the far cone
+    laps: list[ConeLap] = field(default_factory=list)
+    incomplete: list[float] = field(default_factory=list)
+    ball_frames: int = 0
+    ball_near: int = 0
+
+    @property
+    def cone(self) -> Cone:  # for the shared overlay code
+        return self.cones[0]
+
+    @property
+    def state(self) -> str | None:
+        return self.side
+
+    def _zone(self, f: tuple[float, float]) -> str | None:
+        (lx, _), (rx, _) = self.cones[0].base, self.cones[1].base
+        margin = self.cfg.outside_ratio * abs(rx - lx)
+        if f[0] < lx - margin:
+            return LEFT_SIDE
+        if f[0] > rx + margin:
+            return RIGHT_SIDE
+        return None
+
+    def update(
+        self, player: Detection | None, ball: tuple[float, float] | None, t: float
+    ) -> ConeLap | None:
+        if player is None:
+            return None
+        f, h = feet(player), player_height(player)
+        if self.lap_start is not None and ball is not None:
+            self.ball_frames += 1
+            if math.hypot(ball[0] - f[0], ball[1] - f[1]) / h <= 0.8:
+                self.ball_near += 1
+        zone = self._zone(f)
+        if zone != self.candidate:
+            self.candidate, self.candidate_since = zone, t
+        if zone is None or zone == self.side:
+            return None
+        if t - self.candidate_since < self.cfg.debounce_sec:
+            return None
+        since, self.side = self.candidate_since, zone
+        if self.lap_start is None:  # first cone gone round: the lap starts here
+            self.lap_start, self.start_side = since, zone
+            return None
+        if zone != self.start_side:  # round the far cone: half way
+            self.half_t = since
+            return None
+        lap = ConeLap(
+            len(self.laps) + 1,
+            self.lap_start,
+            self.half_t if self.half_t is not None else since,
+            self.half_t if self.half_t is not None else since,
+            since,
+            360.0,
+            "none",
+            None,
+            self.ball_near / self.ball_frames if self.ball_frames else None,
+        )
+        self.laps.append(lap)
+        self.lap_start, self.half_t = since, None
+        self.ball_frames = self.ball_near = 0
+        return lap
+
+
+def draw_roundabout_overlay(
+    frame, player, ball, counter: RoundaboutCounter | None
+) -> None:
+    if counter is not None:
+        for c in counter.cones:
+            _draw_cone(frame, c)
+    if player is not None:
+        x1, y1, x2, y2 = map(int, player.box)
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (60, 200, 60), 2)
+    if ball is not None:
+        cv2.circle(frame, tuple(map(int, ball)), 8, (255, 255, 255), 2, cv2.LINE_AA)
+    if counter is None:
+        _panel(frame, ["Looking for the cones..."])
+        return
+    last = counter.laps[-1] if counter.laps else None
+    side = {LEFT_SIDE: "round the left cone", RIGHT_SIDE: "round the right cone"}
+    _panel(
+        frame,
+        [
+            f"Laps: {len(counter.laps)} / {counter.cfg.target_laps}",
+            f"Last: {side.get(counter.side or '', '-')}",
+            f"Last lap: {last.home_t - last.start_t:.2f}s" if last else "Last lap: -",
+        ],
+    )
+
+
 def circuit_report(
-    laps: list[dict[str, Any]], incomplete: list[float], target: int, duration_sec: float
+    laps: list[dict[str, Any]],
+    incomplete: list[float],
+    target: int,
+    duration_sec: float,
 ) -> dict[str, Any]:
     n = len(laps)
     times = [lap["lap_sec"] for lap in laps]
-    first_half, second_half = times[: n // 2], times[n // 2:]
+    first_half, second_half = times[: n // 2], times[n // 2 :]
     fatigue = None
     if len(first_half) >= 2 and second_half:
         fatigue = round(100 * (_mean(second_half) / _mean(first_half) - 1), 1)
@@ -394,7 +597,9 @@ def circuit_report(
     avg_lap = _mean(times)
     consistency = _consistency(times)
 
-    parts: dict[str, float] = {"completion": 10 * min(1.0, n / target) if target else 0.0}
+    parts: dict[str, float] = {
+        "completion": 10 * min(1.0, n / target) if target else 0.0
+    }
     if avg_lap is not None:  # <= 6 s per lap perfect, 16 s+ is 0
         parts["speed"] = 10 * max(0.0, min(1.0, 1 - (avg_lap - 6) / 10))
     if tight:  # circling within 0.5 heights is perfect, 1.5+ is 0
@@ -403,8 +608,13 @@ def circuit_report(
         parts["consistency"] = consistency / 10
     if control:
         parts["ball_control"] = 10 * _mean(control)
-    weights = {"completion": 0.3, "speed": 0.25, "tight_turns": 0.15,
-               "consistency": 0.15, "ball_control": 0.15}
+    weights = {
+        "completion": 0.3,
+        "speed": 0.25,
+        "tight_turns": 0.15,
+        "consistency": 0.15,
+        "ball_control": 0.15,
+    }
 
     return {
         "laps": n,
@@ -521,7 +731,13 @@ class ConeTargetCounter:
         h = player_height(player)
         f = feet(player)
         d = math.hypot(ball[0] - f[0], ball[1] - f[1]) / h
-        zone = AT_FEET if d <= self.cfg.near_ratio else IN_FLIGHT if d >= self.cfg.away_ratio else None
+        zone = (
+            AT_FEET
+            if d <= self.cfg.near_ratio
+            else IN_FLIGHT
+            if d >= self.cfg.away_ratio
+            else None
+        )
         if zone is None:
             self.candidate = None
             return done
@@ -545,7 +761,10 @@ class ConeTargetCounter:
         m_per_px = PLAYER_HEIGHT_M / self.kick_h
         speed = None
         if len(self.flight) >= 2:
-            (t0, p0), (t1, p1) = self.flight[0], self.flight[min(len(self.flight) - 1, 4)]
+            (t0, p0), (t1, p1) = (
+                self.flight[0],
+                self.flight[min(len(self.flight) - 1, 4)],
+            )
             if t1 > t0:
                 speed = math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / (t1 - t0) * m_per_px
         dist = None
@@ -556,17 +775,27 @@ class ConeTargetCounter:
         if not hit and self.best_xy is not None and self.kick_xy is not None:
             # Which side of the kick->cone line the closest point was on.
             ax, ay = cx - self.kick_xy[0], cy - self.kick_xy[1]
-            bx, by = self.best_xy[0] - self.kick_xy[0], self.best_xy[1] - self.kick_xy[1]
+            bx, by = (
+                self.best_xy[0] - self.kick_xy[0],
+                self.best_xy[1] - self.kick_xy[1],
+            )
             along = (ax * bx + ay * by) / max(1e-6, ax * ax + ay * ay)
             cross = ax * by - ay * bx
             if along < 0.8:
                 side = "short"
-            elif abs(cross) / max(1e-6, math.hypot(ax, ay)) < 0.3 * self.cone.height and along > 1:
+            elif (
+                abs(cross) / max(1e-6, math.hypot(ax, ay)) < 0.3 * self.cone.height
+                and along > 1
+            ):
                 side = "long"
             else:
                 side = "right" if cross > 0 else "left"
-        miss = 0.0 if hit else (
-            None if not math.isfinite(self.best_gap) else self.best_gap * m_per_px
+        miss = (
+            0.0
+            if hit
+            else (
+                None if not math.isfinite(self.best_gap) else self.best_gap * m_per_px
+            )
         )
         p = ConePass(len(self.passes) + 1, self.kick_t, hit, miss, side, speed, dist)
         self.passes.append(p)
@@ -603,7 +832,12 @@ def target_report(passes: list[dict[str, Any]], duration_sec: float) -> dict[str
     sc = _consistency(speeds)
     if sc is not None:
         parts["consistency"] = sc / 10
-    weights = {"accuracy": 0.5, "near_misses": 0.2, "pass_power": 0.15, "consistency": 0.15}
+    weights = {
+        "accuracy": 0.5,
+        "near_misses": 0.2,
+        "pass_power": 0.15,
+        "consistency": 0.15,
+    }
 
     return {
         "passes": n,
@@ -614,7 +848,9 @@ def target_report(passes: list[dict[str, Any]], duration_sec: float) -> dict[str
         "avg_miss_m": _r(avg_miss),
         "miss_sides": sides,
         "avg_speed_mps": _r(_mean(speeds), 1),
-        "avg_distance_m": _r(_mean([p["distance_m"] for p in passes if p["distance_m"]]), 1),
+        "avg_distance_m": _r(
+            _mean([p["distance_m"] for p in passes if p["distance_m"]]), 1
+        ),
         "passes_per_min": round(60 * n / duration_sec, 1) if duration_sec else 0.0,
         "rating": _rating(parts, weights),
     }
@@ -628,8 +864,16 @@ def target_report(passes: list[dict[str, Any]], duration_sec: float) -> dict[str
 def _panel(frame, lines: list[str]) -> None:
     cv2.rectangle(frame, (5, 5), (330, 12 + 22 * len(lines)), (0, 0, 0), -1)
     for i, text in enumerate(lines):
-        cv2.putText(frame, text, (12, 28 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
-                    (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(
+            frame,
+            text,
+            (12, 28 + 22 * i),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
 
 
 def _draw_cone(frame, cone: Cone | None) -> None:
@@ -637,11 +881,21 @@ def _draw_cone(frame, cone: Cone | None) -> None:
         return
     x1, y1, x2, y2 = map(int, cone.box)
     cv2.rectangle(frame, (x1 - 3, y1 - 3), (x2 + 3, y2 + 3), (0, 165, 255), 2)
-    cv2.putText(frame, "CONE", (x1, max(12, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
-                (0, 165, 255), 1, cv2.LINE_AA)
+    cv2.putText(
+        frame,
+        "CONE",
+        (x1, max(12, y1 - 8)),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.5,
+        (0, 165, 255),
+        1,
+        cv2.LINE_AA,
+    )
 
 
-def draw_circuit_overlay(frame, player, ball, counter: ConeCircuitCounter | None) -> None:
+def draw_circuit_overlay(
+    frame, player, ball, counter: ConeCircuitCounter | None
+) -> None:
     _draw_cone(frame, counter.cone if counter else None)
     if player is not None:
         x1, y1, x2, y2 = map(int, player.box)
@@ -652,20 +906,32 @@ def draw_circuit_overlay(frame, player, ball, counter: ConeCircuitCounter | None
         _panel(frame, ["Looking for the cone..."])
         return
     if counter.home is not None:
-        cv2.drawMarker(frame, tuple(map(int, counter.home)), (255, 200, 0),
-                       cv2.MARKER_TILTED_CROSS, 18, 2)
-    phase = {HOME: "at start", TO_CONE: "to the cone",
-             AT_CONE: "circling" if counter.cfg.circle_deg > 0 else "at the cone",
-             BACK: "back to start"}.get(counter.state or "", "-")
+        cv2.drawMarker(
+            frame,
+            tuple(map(int, counter.home)),
+            (255, 200, 0),
+            cv2.MARKER_TILTED_CROSS,
+            18,
+            2,
+        )
+    phase = {
+        HOME: "at start",
+        TO_CONE: "to the cone",
+        AT_CONE: "circling" if counter.cfg.circle_deg > 0 else "at the cone",
+        BACK: "back to start",
+    }.get(counter.state or "", "-")
     last = counter.laps[-1] if counter.laps else None
-    _panel(frame, [
-        f"Laps: {len(counter.laps)} / {counter.cfg.target_laps}",
-        f"Phase: {phase}",
-        f"Around cone: {abs(counter.angle_sum):.0f} deg"
-        if counter.state == AT_CONE and counter.cfg.circle_deg > 0
-        else f"Incomplete: {len(counter.incomplete)}",
-        f"Last lap: {last.home_t - last.start_t:.2f}s" if last else "Last lap: -",
-    ])
+    _panel(
+        frame,
+        [
+            f"Laps: {len(counter.laps)} / {counter.cfg.target_laps}",
+            f"Phase: {phase}",
+            f"Around cone: {abs(counter.angle_sum):.0f} deg"
+            if counter.state == AT_CONE and counter.cfg.circle_deg > 0
+            else f"Incomplete: {len(counter.incomplete)}",
+            f"Last lap: {last.home_t - last.start_t:.2f}s" if last else "Last lap: -",
+        ],
+    )
 
 
 def draw_target_overlay(frame, player, ball, counter: ConeTargetCounter | None) -> None:
@@ -683,12 +949,22 @@ def draw_target_overlay(frame, player, ball, counter: ConeTargetCounter | None) 
         cv2.polylines(frame, [pts], False, (40, 160, 255), 2, cv2.LINE_AA)
     hits = sum(p.hit for p in counter.passes)
     last = counter.passes[-1] if counter.passes else None
-    _panel(frame, [
-        f"Passes: {len(counter.passes)}   Hits: {hits}",
-        f"Accuracy: {100 * hits / len(counter.passes):.0f}%" if counter.passes else "Accuracy: -",
-        ("Last: HIT" if last.hit else f"Last: miss {last.miss_m or 0:.1f} m {last.side or ''}")
-        if last else "Last: -",
-    ])
+    _panel(
+        frame,
+        [
+            f"Passes: {len(counter.passes)}   Hits: {hits}",
+            f"Accuracy: {100 * hits / len(counter.passes):.0f}%"
+            if counter.passes
+            else "Accuracy: -",
+            (
+                "Last: HIT"
+                if last.hit
+                else f"Last: miss {last.miss_m or 0:.1f} m {last.side or ''}"
+            )
+            if last
+            else "Last: -",
+        ],
+    )
 
 
 __all__ = [

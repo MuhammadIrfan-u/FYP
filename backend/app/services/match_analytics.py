@@ -1110,14 +1110,17 @@ def pass_map(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         start, end = e.get("start"), e.get("end")
         if not start or not end:
             continue
-        out.append({
-            "id": e.get("id"),
-            "type": e["type"],
-            "timestamp": e.get("timestamp"),
-            "team": e.get("team"),
-            "start": [round(float(start[0]), 2), round(float(start[1]), 2)],
-            "end": [round(float(end[0]), 2), round(float(end[1]), 2)],
-            "completed": e["type"] == "pass" and e.get("completed", True) is not False,
-            "distance_m": e.get("distance_m"),
-        })
+        out.append(
+            {
+                "id": e.get("id"),
+                "type": e["type"],
+                "timestamp": e.get("timestamp"),
+                "team": e.get("team"),
+                "start": [round(float(start[0]), 2), round(float(start[1]), 2)],
+                "end": [round(float(end[0]), 2), round(float(end[1]), 2)],
+                "completed": e["type"] == "pass"
+                and e.get("completed", True) is not False,
+                "distance_m": e.get("distance_m"),
+            }
+        )
     return out

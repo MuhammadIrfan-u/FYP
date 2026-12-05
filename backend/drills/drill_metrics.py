@@ -27,17 +27,23 @@ STABLE_SPREAD = 0.8  # drift of 0.8 x the player's own height scores 0 stability
 class FrameSample:
     t: float
     ball: tuple[float, float] | None
-    players: list[tuple[str, tuple[float, float, float, float]]] = field(default_factory=list)
+    players: list[tuple[str, tuple[float, float, float, float]]] = field(
+        default_factory=list
+    )
 
 
 def _near(ball: tuple[float, float], box: tuple[float, float, float, float]) -> bool:
     x1, y1, x2, y2 = box
     pad = (x2 - x1) * NEAR_PAD
-    return x1 - pad <= ball[0] <= x2 + pad and (y1 + y2) / 2 - pad <= ball[1] <= y2 + pad
+    return (
+        x1 - pad <= ball[0] <= x2 + pad and (y1 + y2) / 2 - pad <= ball[1] <= y2 + pad
+    )
 
 
 def _ball_at(s: FrameSample, zone: str) -> bool:
-    return s.ball is not None and any(z == zone and _near(s.ball, b) for z, b in s.players)
+    return s.ball is not None and any(
+        z == zone and _near(s.ball, b) for z, b in s.players
+    )
 
 
 def ball_travel_times(
@@ -64,12 +70,18 @@ def ball_travel_times(
                     arrived = s.t
                     break
         travel = arrived - left if left is not None and arrived is not None else None
-        out.append(round(travel, 3) if travel is not None and travel <= max_travel_sec else None)
+        out.append(
+            round(travel, 3)
+            if travel is not None and travel <= max_travel_sec
+            else None
+        )
         prev_t = p["timestamp"]
     return out
 
 
-def position_stats(track: list[FrameSample], frame_w: int, frame_h: int) -> dict[str, Any]:
+def position_stats(
+    track: list[FrameSample], frame_w: int, frame_h: int
+) -> dict[str, Any]:
     """Average foot position and how much each player drifts (0-100 stability)."""
     feet: dict[str, list[tuple[float, float]]] = {}
     heights: dict[str, list[float]] = {}
@@ -98,7 +110,9 @@ def position_stats(track: list[FrameSample], frame_w: int, frame_h: int) -> dict
     return out
 
 
-def _heat(points: list[tuple[float, float]], w: int, h: int, sigma: float) -> np.ndarray:
+def _heat(
+    points: list[tuple[float, float]], w: int, h: int, sigma: float
+) -> np.ndarray:
     acc = np.zeros((h, w), np.float32)
     for x, y in points:
         xi, yi = int(x), int(y)
@@ -115,19 +129,33 @@ def _overlay(bg: np.ndarray, heat: np.ndarray, title: str) -> np.ndarray:
     alpha = np.clip(heat * 1.4, 0, 0.75)[..., None]
     img = (bg * (1 - alpha) + color * alpha).astype(np.uint8)
     cv2.rectangle(img, (0, 0), (img.shape[1], 30), (0, 0, 0), -1)
-    cv2.putText(img, title, (10, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(
+        img,
+        title,
+        (10, 21),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.6,
+        (255, 255, 255),
+        1,
+        cv2.LINE_AA,
+    )
     return img
 
 
 def render_heatmaps(
-    track: list[FrameSample], background: np.ndarray, out_dir: Path, stats: dict[str, Any]
+    track: list[FrameSample],
+    background: np.ndarray,
+    out_dir: Path,
+    stats: dict[str, Any],
 ) -> dict[str, str]:
     """Writes drill_heatmap_ball.png and drill_heatmap_players.png."""
     h, w = background.shape[:2]
     sigma = max(4.0, w / 70)
     bg = (background * 0.6).astype(np.uint8)
     ball = _heat([s.ball for s in track if s.ball], w, h, sigma)
-    cv2.imwrite(str(out_dir / "drill_heatmap_ball.png"), _overlay(bg, ball, "Ball heatmap"))
+    cv2.imwrite(
+        str(out_dir / "drill_heatmap_ball.png"), _overlay(bg, ball, "Ball heatmap")
+    )
 
     feet = [((x1 + x2) / 2, y2) for s in track for _z, (x1, _y1, x2, y2) in s.players]
     img = _overlay(bg, _heat(feet, w, h, sigma), "Player positions (stability)")
@@ -136,8 +164,16 @@ def render_heatmaps(
         r = max(6, int(st["spread_pct"] * w / 100))
         cv2.circle(img, (cx, cy), r, (255, 255, 255), 2, cv2.LINE_AA)
         label = f"{zone} {st['stability']}/100"
-        cv2.putText(img, label, (cx - 40, cy - r - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
-                    (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(
+            img,
+            label,
+            (cx - 40, cy - r - 6),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
     cv2.imwrite(str(out_dir / "drill_heatmap_players.png"), img)
     return {"ball": "drill_heatmap_ball.png", "players": "drill_heatmap_players.png"}
 
@@ -163,17 +199,29 @@ def rate_players(
         if p.get("avg_hold_sec") is not None:
             parts["release"] = 10 * _clamp01(1 - (p["avg_hold_sec"] - 0.8) / 2.2)
         if p.get("avg_ball_travel_sec") is not None:
-            parts["pass_speed"] = 10 * _clamp01(1 - (p["avg_ball_travel_sec"] - 0.6) / 2.0)
+            parts["pass_speed"] = 10 * _clamp01(
+                1 - (p["avg_ball_travel_sec"] - 0.6) / 2.0
+            )
         if zone in stats:
             parts["stability"] = stats[zone]["stability"] / 10
         parts["involvement"] = 10 * _clamp01(p["share_pct"] / (100 / num_players))
-        weights = {"release": 0.3, "pass_speed": 0.3, "stability": 0.2, "involvement": 0.2}
+        weights = {
+            "release": 0.3,
+            "pass_speed": 0.3,
+            "stability": 0.2,
+            "involvement": 0.2,
+        }
         total_w = sum(weights[k] for k in parts)
         score = sum(parts[k] * weights[k] for k in parts) / total_w if total_w else 0.0
         out[zone] = {
             "rating": round(score, 1),
             "parts": {k: round(v, 1) for k, v in parts.items()},
-            "verdict": "excellent" if score >= 8 else "good" if score >= 6.5
-            else "average" if score >= 5 else "needs work",
+            "verdict": "excellent"
+            if score >= 8
+            else "good"
+            if score >= 6.5
+            else "average"
+            if score >= 5
+            else "needs work",
         }
     return out

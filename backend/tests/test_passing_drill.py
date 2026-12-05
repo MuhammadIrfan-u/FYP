@@ -222,6 +222,12 @@ def test_ball_in_front_of_player_is_not_at_feet():
 
     cfg = DrillConfig(num_players=3)
     far = Detection("player", 0.9, (100, 100, 140, 220))  # 120 px tall, feet at y=220
-    assert ball_at_feet_depth(far, BallPos(120, 215, 18), cfg)  # at the feet, normal size
-    assert not ball_at_feet_depth(far, BallPos(120, 280, 18), cfg)  # rolling in front (lower)
-    assert not ball_at_feet_depth(far, BallPos(120, 218, 30), cfg)  # too big = nearer camera
+    assert ball_at_feet_depth(
+        far, BallPos(120, 215, 18), cfg
+    )  # at the feet, normal size
+    assert not ball_at_feet_depth(
+        far, BallPos(120, 280, 18), cfg
+    )  # rolling in front (lower)
+    assert not ball_at_feet_depth(
+        far, BallPos(120, 218, 30), cfg
+    )  # too big = nearer camera

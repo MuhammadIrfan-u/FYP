@@ -80,9 +80,7 @@ def find_pair(
         return None
     # Cheap size check first, so unrelated videos are never hashed.
     sizes = {path_a.stat().st_size, path_b.stat().st_size}
-    candidates = [
-        p for p in pairs if {s["size_bytes"] for s in p["sources"]} == sizes
-    ]
+    candidates = [p for p in pairs if {s["size_bytes"] for s in p["sources"]} == sizes]
     if not candidates:
         return None
     got = {file_sha256(path_a), file_sha256(path_b)}
@@ -219,9 +217,7 @@ def load_layout(
         return None
 
 
-def pair_summary(
-    pair: dict[str, Any], ref_dir: Path = REFERENCE_DIR
-) -> dict[str, Any]:
+def pair_summary(pair: dict[str, Any], ref_dir: Path = REFERENCE_DIR) -> dict[str, Any]:
     """What the UI needs to know about a recognised pair."""
     pdir = pair_dir(pair, ref_dir)
     return {
@@ -368,7 +364,9 @@ class ReferenceLog:
         }
 
     def counts(self, t: float) -> dict[str, dict[int, int]]:
-        c = {k: {1: 0, 2: 0} for k in ("passes", "attempts", "failed", "goals", "fouls")}
+        c = {
+            k: {1: 0, 2: 0} for k in ("passes", "attempts", "failed", "goals", "fouls")
+        }
         for e in self.events_until(t):
             team = e.get("team")
             if team not in (1, 2):

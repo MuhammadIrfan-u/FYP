@@ -690,16 +690,30 @@ def draw_minimap_panel(
     panel[:] = PANEL_BG
     pad = max(8, h // 20)
     title_h = max(16, h // 12)
-    _put(panel, "2D PITCH VIEW", (pad, pad + title_h - 4), max(0.4, h / 600), (200, 200, 200))
+    _put(
+        panel,
+        "2D PITCH VIEW",
+        (pad, pad + title_h - 4),
+        max(0.4, h / 600),
+        (200, 200, 200),
+    )
     avail_w, avail_h = w - 2 * pad, h - 3 * pad - title_h
     if not analytics_state or avail_w < 20 or avail_h < 20:
-        _put(panel, "Pitch not calibrated", (pad, h // 2), max(0.4, h / 600), (150, 150, 150))
+        _put(
+            panel,
+            "Pitch not calibrated",
+            (pad, h // 2),
+            max(0.4, h / 600),
+            (150, 150, 150),
+        )
         return
     sc = min(avail_w / pitch_length, avail_h / pitch_width)
     map_w, map_h = int(pitch_length * sc), int(pitch_width * sc)
     ox = (w - map_w) // 2
     oy = pad * 2 + title_h + (avail_h - map_h) // 2
-    cv2.rectangle(panel, (ox - 4, oy - 4), (ox + map_w + 4, oy + map_h + 4), (40, 95, 30), -1)
+    cv2.rectangle(
+        panel, (ox - 4, oy - 4), (ox + map_w + 4, oy + map_h + 4), (40, 95, 30), -1
+    )
 
     def to_px(x: float, y: float) -> tuple[int, int]:
         return int(ox + x * sc), int(oy + y * sc)
@@ -719,15 +733,21 @@ def draw_minimap_panel(
     ball = analytics_state.get("ball")
     if ball:
         bx, by = to_px(ball[0], ball[1])
-        color = (255, 255, 255) if analytics_state.get("ball_detected") else (160, 160, 160)
+        color = (
+            (255, 255, 255) if analytics_state.get("ball_detected") else (160, 160, 160)
+        )
         cv2.circle(panel, (bx, by), max(2, r - 1), color, -1, cv2.LINE_AA)
         cv2.circle(panel, (bx, by), max(2, r - 1), (0, 0, 0), 1, cv2.LINE_AA)
 
 
-def feed_entry(event: dict[str, Any], is_analytics: bool, t_sec: float) -> dict[str, Any]:
+def feed_entry(
+    event: dict[str, Any], is_analytics: bool, t_sec: float
+) -> dict[str, Any]:
     """Event -> row for the side feed (same titles/colours as the old banners)."""
     if is_analytics:
-        title, color = EVENT_BANNER_STYLE.get(event.get("type"), ("EVENT", (90, 90, 90)))
+        title, color = EVENT_BANNER_STYLE.get(
+            event.get("type"), ("EVENT", (90, 90, 90))
+        )
     else:
         lost = event.get("status") == "lost"
         title = "POSSESSION LOST" if lost else "POSSESSION KEPT"
@@ -755,7 +775,9 @@ def draw_event_panel(
     title_h = max(16, h // 12)
     _put(panel, "MATCH EVENTS", (pad, pad + title_h - 4), scale, (200, 200, 200))
     if not feed:
-        _put(panel, "No events yet", (pad, pad * 2 + title_h * 2), scale, (150, 150, 150))
+        _put(
+            panel, "No events yet", (pad, pad * 2 + title_h * 2), scale, (150, 150, 150)
+        )
         return
     row_h = max(28, (h - 2 * pad - title_h) // FEED_MAX)
     y = pad * 2 + title_h
@@ -769,18 +791,31 @@ def draw_event_panel(
         cv2.rectangle(panel, (pad, y), (w - pad, y + row_h - 4), bg, -1)
         if highlight:
             border = tuple(int(c + (255 - c) * pulse * 0.6) for c in color)
-            cv2.rectangle(panel, (pad, y), (w - pad, y + row_h - 4), border, 2, cv2.LINE_AA)
+            cv2.rectangle(
+                panel, (pad, y), (w - pad, y + row_h - 4), border, 2, cv2.LINE_AA
+            )
         else:
             cv2.rectangle(panel, (pad, y), (pad + 6, y + row_h - 4), color, -1)
         m, s = divmod(int(ev["t"]), 60)
         head = f"{m:02d}:{s:02d}  {ev['title']}"
         base = y + int(row_h * 0.62)
-        _put(panel, head, (pad + 14, base), scale, (255, 255, 255), 1, cv2.FONT_HERSHEY_DUPLEX)
+        _put(
+            panel,
+            head,
+            (pad + 14, base),
+            scale,
+            (255, 255, 255),
+            1,
+            cv2.FONT_HERSHEY_DUPLEX,
+        )
         (hw, _), _ = cv2.getTextSize(head, cv2.FONT_HERSHEY_DUPLEX, scale, 1)
         desc = ev["description"]
         room = w - pad * 2 - hw - 34
         sub = scale * 0.8
-        while desc and cv2.getTextSize(desc, cv2.FONT_HERSHEY_SIMPLEX, sub, 1)[0][0] > room:
+        while (
+            desc
+            and cv2.getTextSize(desc, cv2.FONT_HERSHEY_SIMPLEX, sub, 1)[0][0] > room
+        ):
             desc = desc[:-2]
         if desc and room > 20:
             _put(panel, desc, (pad + 28 + hw, base), sub, (225, 225, 225))
@@ -788,8 +823,12 @@ def draw_event_panel(
 
 
 def compose_with_panels(
-    frame: np.ndarray, out_w: int, out_h: int, band_h: int,
-    left: np.ndarray, right: np.ndarray,
+    frame: np.ndarray,
+    out_w: int,
+    out_h: int,
+    band_h: int,
+    left: np.ndarray,
+    right: np.ndarray,
 ) -> np.ndarray:
     """Video on top, [2D map | event feed] band underneath."""
     if frame.shape[1] != out_w or frame.shape[0] != out_h:
@@ -1639,7 +1678,6 @@ def run_chunked_annotation_worker(
                         frame = compose_with_panels(
                             frame, out_w, out_h, band_h, map_panel, feed_panel
                         )
-
 
                 if encoder is None:
                     encoder = StreamingChunkEncoder(

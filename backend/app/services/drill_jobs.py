@@ -157,7 +157,9 @@ def drill_report(
     for z in zones:
         made = [p for p in passes if p["src"] == z]
         holds = [p["hold_sec"] for p in made if p.get("hold_sec") is not None]
-        flights = [p["ball_travel_sec"] for p in made if p.get("ball_travel_sec") is not None]
+        flights = [
+            p["ball_travel_sec"] for p in made if p.get("ball_travel_sec") is not None
+        ]
         players[z] = {
             "avg_ball_travel_sec": _r(_mean(flights)),
             "passes_made": len(made),
@@ -190,7 +192,9 @@ def drill_report(
     mean_gap = _mean(in_rally_gaps)
     consistency = None
     if mean_gap and len(in_rally_gaps) >= 2:
-        sd = (sum((g - mean_gap) ** 2 for g in in_rally_gaps) / len(in_rally_gaps)) ** 0.5
+        sd = (
+            sum((g - mean_gap) ** 2 for g in in_rally_gaps) / len(in_rally_gaps)
+        ) ** 0.5
         consistency = round(100 * max(0.0, 1 - sd / mean_gap))
 
     minutes = max(1, int(duration_sec // 60) + (1 if duration_sec % 60 else 0))
@@ -244,15 +248,24 @@ def drill_report(
             "balance_pct": balance,
         },
     }
-    flights = [p["ball_travel_sec"] for p in passes if p.get("ball_travel_sec") is not None]
+    flights = [
+        p["ball_travel_sec"] for p in passes if p.get("ball_travel_sec") is not None
+    ]
     report["ball_travel"] = {
         "avg_sec": _r(_mean(flights)),
         "fastest_sec": _r(min(flights)) if flights else None,
         "slowest_sec": _r(max(flights)) if flights else None,
         "measured_passes": len(flights),
         "by_direction": {
-            d: _r(_mean([p["ball_travel_sec"] for p in passes
-                         if p["direction"] == d and p.get("ball_travel_sec") is not None]))
+            d: _r(
+                _mean(
+                    [
+                        p["ball_travel_sec"]
+                        for p in passes
+                        if p["direction"] == d and p.get("ball_travel_sec") is not None
+                    ]
+                )
+            )
             for d in dirs
         },
     }
@@ -265,7 +278,11 @@ def drill_report(
         while i + 2 < n:
             a, b, c = passes[i], passes[i + 1], passes[i + 2]
             chained = a["dst"] == b["src"] and b["dst"] == c["src"]
-            if chained and c["dst"] == a["src"] and len({a["src"], b["src"], c["src"]}) == 3:
+            if (
+                chained
+                and c["dst"] == a["src"]
+                and len({a["src"], b["src"], c["src"]}) == 3
+            ):
                 rotations += 1
                 i += 3
             else:
@@ -276,9 +293,7 @@ def drill_report(
             "clockwise_passes": cw,
             "anticlockwise_passes": n - cw,
             "far_involvement_pct": round(
-                100
-                * sum(1 for p in passes if "FAR" in (p["src"], p["dst"]))
-                / n,
+                100 * sum(1 for p in passes if "FAR" in (p["src"], p["dst"])) / n,
                 1,
             )
             if n
@@ -331,7 +346,9 @@ def process_drill_video(
                     background = frame.copy()
                 dets, ball = run_inference_all(model, frame, cfg)
                 zones = assign_zones(dets, w, h, cfg, tri)
-                track.append(FrameSample(t, ball, [(zones[id(d)], d.box) for d in dets]))
+                track.append(
+                    FrameSample(t, ball, [(zones[id(d)], d.box) for d in dets])
+                )
                 possessor = holder(dets, zones, ball, t, w)
                 zone = zones[id(possessor)] if possessor else None
                 event = sm.update(zone, t)
@@ -369,7 +386,11 @@ def process_drill_video(
     summary = {
         "players": cfg.num_players,
         "total_passes": len(passes),
-        "debounce": {"sec": cfg.debounce_sec, "frames": debounce_frames, "fps": round(fps, 2)},
+        "debounce": {
+            "sec": cfg.debounce_sec,
+            "frames": debounce_frames,
+            "fps": round(fps, 2),
+        },
         "counts": dict(sm.counts),
         "avg_travel_sec": round(sum(travels) / len(travels), 3) if travels else None,
         "duration_sec": round(idx / fps, 2),
@@ -377,13 +398,21 @@ def process_drill_video(
         "fastest_travel_sec": min(travels) if travels else None,
         "passes": passes,
         "heatmaps": heatmaps,
-        "report": drill_report(passes, idx / fps, cfg.num_players, sm.breakdowns, positions),
+        "report": drill_report(
+            passes, idx / fps, cfg.num_players, sm.breakdowns, positions
+        ),
     }
     with open(out_dir / "drill_passes.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["pass", "direction", "timestamp_s", "ball_travel_s", "hold_s"])
         w.writerows(
-            [p["number"], p["direction"], p["timestamp"], p["ball_travel_sec"], p["hold_sec"]]
+            [
+                p["number"],
+                p["direction"],
+                p["timestamp"],
+                p["ball_travel_sec"],
+                p["hold_sec"],
+            ]
             for p in passes
         )
     (out_dir / "drill_summary.json").write_text(json.dumps(summary, indent=2))
@@ -415,7 +444,9 @@ def process_wall_video(
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     if max_duration:
-        total = min(total, int(max_duration * fps)) if total else int(max_duration * fps)
+        total = (
+            min(total, int(max_duration * fps)) if total else int(max_duration * fps)
+        )
     stride = max(1, int(frame_stride))
     counter = WallPassCounter(cfg, fps)
     encoder, idx, player, ball = None, 0, None, None
@@ -434,7 +465,9 @@ def process_wall_video(
                     background = frame.copy()
                 dets, ball = run_inference_all(model, frame, cfg)
                 player = pick_player(dets)
-                track.append(FrameSample(t, ball, [("PLAYER", player.box)] if player else []))
+                track.append(
+                    FrameSample(t, ball, [("PLAYER", player.box)] if player else [])
+                )
                 if counter.update(player, ball, t) and on_progress:
                     on_progress({"passes": [r.to_dict() for r in counter.reps]})
             if write_video:
@@ -445,10 +478,12 @@ def process_wall_video(
                 encoder.write(frame)
             idx += 1
             if on_progress and idx % 15 == 0:
-                on_progress({
-                    "frames_processed": idx,
-                    "progress": round(100 * idx / total, 1) if total else None,
-                })
+                on_progress(
+                    {
+                        "frames_processed": idx,
+                        "progress": round(100 * idx / total, 1) if total else None,
+                    }
+                )
     finally:
         cap.release()
         if encoder:
@@ -459,7 +494,9 @@ def process_wall_video(
     reps = [r.to_dict() for r in counter.reps]
     positions = position_stats(track, *frame_wh) if track else {}
     heatmaps = (
-        render_heatmaps(track, background, out_dir, positions) if background is not None else {}
+        render_heatmaps(track, background, out_dir, positions)
+        if background is not None
+        else {}
     )
     summary = {
         "drill": "wall",
@@ -467,7 +504,9 @@ def process_wall_video(
         "total_passes": len(reps),
         "total_reps": len(reps),
         "counts": {"reps": len(reps), "misses": len(counter.misses)},
-        "avg_travel_sec": round(sum(r["return_sec"] for r in reps) / len(reps), 3) if reps else None,
+        "avg_travel_sec": round(sum(r["return_sec"] for r in reps) / len(reps), 3)
+        if reps
+        else None,
         "duration_sec": round(duration, 2),
         "frames_processed": idx,
         "passes": reps,
@@ -477,10 +516,27 @@ def process_wall_video(
     }
     with open(out_dir / "drill_passes.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["rep", "kick_s", "return_s", "round_trip_s", "touch_s", "reach", "wall_side"])
+        w.writerow(
+            [
+                "rep",
+                "kick_s",
+                "return_s",
+                "round_trip_s",
+                "touch_s",
+                "reach",
+                "wall_side",
+            ]
+        )
         w.writerows(
-            [r["number"], r["kick_time"], r["return_time"], r["return_sec"], r["hold_sec"],
-             r["max_reach"], r["wall_side"]]
+            [
+                r["number"],
+                r["kick_time"],
+                r["return_time"],
+                r["return_sec"],
+                r["hold_sec"],
+                r["max_reach"],
+                r["wall_side"],
+            ]
             for r in reps
         )
     (out_dir / "drill_summary.json").write_text(json.dumps(summary, indent=2))
@@ -489,11 +545,12 @@ def process_wall_video(
 
 CONE_SCAN_SEC = 2.0  # look for the (static) cone in the first seconds
 CONE_SCAN_FRAMES = 8
+CONE_RELOCATE_EVERY = 3  # look for the cone(s) again every n analysed frames
 
 
-def _scan_for_cone(video_path: Path, model, cfg):
-    """Cone from a few frames at the start, ignoring blobs inside people."""
-    from drills.cone_drill import detect_cone
+def _scan_for_cone(video_path: Path, model, cfg, n: int = 1):
+    """Cone(s) from a few frames at the start, ignoring blobs inside people."""
+    from drills.cone_drill import detect_cone, detect_cones
 
     cap = cv2.VideoCapture(str(video_path))
     try:
@@ -509,9 +566,14 @@ def _scan_for_cone(video_path: Path, model, cfg):
                 break
             dets, _ = run_inference_all(model, frame, cfg)
             frames.append(frame)
-            people.append([d.box for d in dets if d.cls in ("player", "player_with_ball")])
+            people.append(
+                [d.box for d in dets if d.cls in ("player", "player_with_ball")]
+            )
     finally:
         cap.release()
+    if n > 1:
+        cones = detect_cones(frames, people, n)
+        return cones if len(cones) == n else None
     return detect_cone(frames, people)
 
 
@@ -529,32 +591,44 @@ def process_cone_video(
     from drills.cone_drill import (
         ConeCircuitCounter,
         ConeTargetCounter,
+        RoundaboutCounter,
         circuit_report,
         draw_circuit_overlay,
+        draw_roundabout_overlay,
         draw_target_overlay,
         pick_player,
+        relocate_cones,
         target_report,
     )
 
-    kind = cfg.drill  # cone_circuit | cone_shuttle | cone_target
+    kind = cfg.drill  # cone_roundabout | cone_shuttle | cone_target
     out_dir.mkdir(parents=True, exist_ok=True)
-    cone = _scan_for_cone(video_path, model, cfg)
+    roundabout = kind == "cone_roundabout"
+    cone = _scan_for_cone(video_path, model, cfg, n=2 if roundabout else 1)
     if cone is None:
         raise ValueError(
-            "No cone found. Use a brightly coloured cone (orange, yellow, red, lime or blue) "
-            "that is fully visible at the start of the video."
+            ("Two cones not found. " if roundabout else "No cone found. ")
+            + "Use brightly coloured cones (orange, yellow, red, lime or blue) "
+            "that are fully visible at the start of the video."
         )
     target = kind == "cone_target"
-    counter = ConeTargetCounter(cfg, cone) if target else ConeCircuitCounter(cfg, cone)
-    draw = draw_target_overlay if target else draw_circuit_overlay
+    if roundabout:
+        counter, draw = RoundaboutCounter(cfg, cone), draw_roundabout_overlay
+    elif target:
+        counter, draw = ConeTargetCounter(cfg, cone), draw_target_overlay
+    else:
+        counter, draw = ConeCircuitCounter(cfg, cone), draw_circuit_overlay
 
+    cones = cone if roundabout else [cone]  # re-located during the run
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise ValueError(f"Cannot open video: {video_path.name}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     if max_duration:
-        total = min(total, int(max_duration * fps)) if total else int(max_duration * fps)
+        total = (
+            min(total, int(max_duration * fps)) if total else int(max_duration * fps)
+        )
     stride = max(1, int(frame_stride))
     encoder, idx, player, ball = None, 0, None, None
     track: list[FrameSample] = []
@@ -571,8 +645,15 @@ def process_cone_video(
                 if background is None:
                     background = frame.copy()
                 dets, ball = run_inference_all(model, frame, cfg)
+                if (idx // stride) % CONE_RELOCATE_EVERY == 0:
+                    people = [
+                        d.box for d in dets if d.cls in ("player", "player_with_ball")
+                    ]
+                    relocate_cones(frame, cones, people)
                 player = pick_player(dets)
-                track.append(FrameSample(t, ball, [("PLAYER", player.box)] if player else []))
+                track.append(
+                    FrameSample(t, ball, [("PLAYER", player.box)] if player else [])
+                )
                 if counter.update(player, ball, t) and on_progress:
                     items = counter.passes if target else counter.laps
                     on_progress({"passes": [r.to_dict() for r in items]})
@@ -584,10 +665,12 @@ def process_cone_video(
                 encoder.write(frame)
             idx += 1
             if on_progress and idx % 15 == 0:
-                on_progress({
-                    "frames_processed": idx,
-                    "progress": round(100 * idx / total, 1) if total else None,
-                })
+                on_progress(
+                    {
+                        "frames_processed": idx,
+                        "progress": round(100 * idx / total, 1) if total else None,
+                    }
+                )
     finally:
         cap.release()
         if encoder:
@@ -596,31 +679,70 @@ def process_cone_video(
     duration = idx / fps
     positions = position_stats(track, *frame_wh) if track else {}
     heatmaps = (
-        render_heatmaps(track, background, out_dir, positions) if background is not None else {}
+        render_heatmaps(track, background, out_dir, positions)
+        if background is not None
+        else {}
     )
     if target:
         items = [p.to_dict() for p in counter.passes]
         report = target_report(items, duration)
-        counts = {"passes": len(items), "hits": report["hits"], "misses": report["misses"]}
+        counts = {
+            "passes": len(items),
+            "hits": report["hits"],
+            "misses": report["misses"],
+        }
         header = ["pass", "kick_s", "hit", "miss_m", "side", "speed_mps", "distance_m"]
-        rows = [[p["number"], p["kick_time"], p["hit"], p["miss_m"], p["side"],
-                 p["speed_mps"], p["distance_m"]] for p in items]
+        rows = [
+            [
+                p["number"],
+                p["kick_time"],
+                p["hit"],
+                p["miss_m"],
+                p["side"],
+                p["speed_mps"],
+                p["distance_m"],
+            ]
+            for p in items
+        ]
     else:
         items = [lap.to_dict() for lap in counter.laps]
         report = circuit_report(items, counter.incomplete, cfg.target_laps, duration)
         counts = {"laps": len(items), "incomplete": len(counter.incomplete)}
-        header = ["lap", "start_s", "lap_s", "out_s", "cone_s", "back_s", "circle_deg",
-                  "direction", "tightness", "ball_control"]
-        rows = [[r["number"], r["start_time"], r["lap_sec"], r["out_sec"], r["circle_sec"],
-                 r["back_sec"], r["circle_deg"], r["direction"], r["tightness"],
-                 r["ball_control"]] for r in items]
+        header = [
+            "lap",
+            "start_s",
+            "lap_s",
+            "out_s",
+            "cone_s",
+            "back_s",
+            "circle_deg",
+            "direction",
+            "tightness",
+            "ball_control",
+        ]
+        rows = [
+            [
+                r["number"],
+                r["start_time"],
+                r["lap_sec"],
+                r["out_sec"],
+                r["circle_sec"],
+                r["back_sec"],
+                r["circle_deg"],
+                r["direction"],
+                r["tightness"],
+                r["ball_control"],
+            ]
+            for r in items
+        ]
     summary = {
         "drill": kind,
         "players": 1,
         "total_passes": len(items),
         "total_reps": len(items),
         "counts": counts,
-        "cone": cone.to_dict(),
+        "cone": cone[0].to_dict() if roundabout else cone.to_dict(),
+        "cones": [c.to_dict() for c in cone] if roundabout else [cone.to_dict()],
         "duration_sec": round(duration, 2),
         "frames_processed": idx,
         "passes": items,
@@ -642,7 +764,7 @@ def get_drill_job(job_id: str) -> dict[str, Any] | None:
         return dict(job) if job else None
 
 
-DRILL_PIPELINE_VERSION = 8  # bump when drill outputs change, to drop old cache entries
+DRILL_PIPELINE_VERSION = 10  # bump when drill outputs change, to drop old cache entries
 
 
 def drill_cache_key(
@@ -675,9 +797,15 @@ def _cached_drill(key: str, out_root: Path) -> dict[str, Any] | None:
         job = json.loads((out_root / job_id / "job.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if job.get("status") != "completed" or not (out_root / job_id / "drill_summary.json").exists():
+    if (
+        job.get("status") != "completed"
+        or not (out_root / job_id / "drill_summary.json").exists()
+    ):
         return None
-    if job.get("video_url") and not (out_root / job_id / "drill_annotated.mp4").exists():
+    if (
+        job.get("video_url")
+        and not (out_root / job_id / "drill_annotated.mp4").exists()
+    ):
         return None
     return {**job, "from_cache": True}
 

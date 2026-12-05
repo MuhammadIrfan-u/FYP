@@ -48,7 +48,10 @@ def _plain(value: Any) -> Any:
     if hasattr(value, "to_dict"):
         return value.to_dict()
     if isinstance(value, dict):
-        return {str(k): _plain(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))}
+        return {
+            str(k): _plain(v)
+            for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
+        }
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
     if isinstance(value, float):
@@ -143,7 +146,9 @@ def detection_log_path(
 
 def frame_hash(frame: np.ndarray) -> str:
     small = np.ascontiguousarray(frame[::8, ::8])
-    return hashlib.blake2b(small.tobytes(), digest_size=16).hexdigest() + f"{frame.shape}"
+    return (
+        hashlib.blake2b(small.tobytes(), digest_size=16).hexdigest() + f"{frame.shape}"
+    )
 
 
 class DetectionLog:
@@ -163,8 +168,13 @@ class DetectionLog:
                         h, result = pickle.load(f)
                     except EOFError:
                         break
-                    except (pickle.UnpicklingError, ValueError, AttributeError,
-                            IndexError, ImportError):  # truncated last record (run was killed)
+                    except (
+                        pickle.UnpicklingError,
+                        ValueError,
+                        AttributeError,
+                        IndexError,
+                        ImportError,
+                    ):  # truncated last record (run was killed)
                         break
                     self.cache[h] = result
                     self._good_end = f.tell()

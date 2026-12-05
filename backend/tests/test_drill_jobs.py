@@ -60,7 +60,11 @@ def test_process_drill_video_counts_and_writes_logs(tmp_path):
     _make_video(video, len(script))
     out = tmp_path / "out"
     summary = process_drill_video(
-        video, out, DrillConfig(debounce_sec=None), ScriptedModel(script), write_video=False
+        video,
+        out,
+        DrillConfig(debounce_sec=None),
+        ScriptedModel(script),
+        write_video=False,
     )
     assert summary["total_passes"] == 2
     assert summary["counts"] == {"LEFT -> RIGHT": 1, "RIGHT -> LEFT": 1}

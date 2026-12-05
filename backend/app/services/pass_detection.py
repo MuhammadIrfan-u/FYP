@@ -148,20 +148,26 @@ class _PlayerTracker:
             elif feat is None:
                 feat = old
             self.tracks[tid] = {
-                "cx": cx, "cy": cy, "h": h, "last": self.frame_index, "feat": feat,
+                "cx": cx,
+                "cy": cy,
+                "h": h,
+                "last": self.frame_index,
+                "feat": feat,
             }
             out.append(tid)
 
         # Unseen too long -> gallery of lost players (or forgotten if no signature).
         for tid in [
-            t for t, tr in self.tracks.items()
+            t
+            for t, tr in self.tracks.items()
             if self.frame_index - tr["last"] > self.max_age_frames
         ]:
             tr = self.tracks.pop(tid)
             if tr.get("feat") is not None:
                 self.lost[tid] = tr
         for tid in [
-            t for t, tr in self.lost.items()
+            t
+            for t, tr in self.lost.items()
             if self.frame_index - tr["last"] > self.reid_max_age_frames
         ]:
             del self.lost[tid]
@@ -174,7 +180,9 @@ class _PlayerTracker:
         assigned: list[int | None],
     ) -> None:
         """Gives unmatched boxes the ID of a lost player they clearly look like."""
-        new = [di for di, t in enumerate(assigned) if t is None and feats[di] is not None]
+        new = [
+            di for di, t in enumerate(assigned) if t is None and feats[di] is not None
+        ]
         lost_ids = list(self.lost)
         if not new or not lost_ids:
             return
@@ -197,7 +205,9 @@ class _PlayerTracker:
                 continue
             # Ratio test: another lost player must not look almost as similar
             # (teammates share a jersey), else it is too ambiguous to reuse an ID.
-            others = [cost[i, c] for i in range(len(lost_ids)) if i != r and cost[i, c] < big]
+            others = [
+                cost[i, c] for i in range(len(lost_ids)) if i != r and cost[i, c] < big
+            ]
             if others and min(others) - cost[r, c] < self.reid_margin:
                 continue
             assigned[new[c]] = lost_ids[r]

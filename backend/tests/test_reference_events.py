@@ -11,13 +11,33 @@ from app.services.pitch_homography import PitchMapper
 LOG = {
     "version": 2,
     "events": [
-        {"type": "pass", "timestamp": 0.2, "team": 0, "completed": True,
-         "start": [60, 40], "end": [70, 45], "distance_m": 11.2},
-        {"type": "pass", "timestamp": 0.6, "team": 0, "completed": False,
-         "start": [70, 45], "end": [80, 30], "distance_m": 18.0},
+        {
+            "type": "pass",
+            "timestamp": 0.2,
+            "team": 0,
+            "completed": True,
+            "start": [60, 40],
+            "end": [70, 45],
+            "distance_m": 11.2,
+        },
+        {
+            "type": "pass",
+            "timestamp": 0.6,
+            "team": 0,
+            "completed": False,
+            "start": [70, 45],
+            "end": [80, 30],
+            "distance_m": 18.0,
+        },
         {"type": "foul", "timestamp": 1.0, "team": 1, "start": [75, 35]},
-        {"type": "goal", "timestamp": 1.4, "team": 0, "start": [4, 31],
-         "end": [-0.7, 32], "goal_side": "left"},
+        {
+            "type": "goal",
+            "timestamp": 1.4,
+            "team": 0,
+            "start": [4, 31],
+            "end": [-0.7, 32],
+            "goal_side": "left",
+        },
     ],
 }
 

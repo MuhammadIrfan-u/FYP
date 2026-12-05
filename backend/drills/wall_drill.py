@@ -79,7 +79,9 @@ def pick_player(dets: list[Detection]) -> Detection | None:
     return max(people, key=lambda d: (d.box[3] - d.box[1]) * d.conf)
 
 
-def ball_distance(player: Detection, ball: tuple[float, float]) -> tuple[float, float, float]:
+def ball_distance(
+    player: Detection, ball: tuple[float, float]
+) -> tuple[float, float, float]:
     """(distance in player heights, dx, dy) from the player's feet to the ball."""
     x1, y1, x2, y2 = player.box
     height = max(1.0, y2 - y1)
@@ -114,7 +116,11 @@ class WallPassCounter:
         self, player: Detection | None, ball: tuple[float, float] | None, t: float
     ) -> WallRep | None:
         # Ball gone for too long after a kick -> miss.
-        if self.state == AWAY and self.kick_t is not None and t - self.kick_t > self.cfg.timeout_sec:
+        if (
+            self.state == AWAY
+            and self.kick_t is not None
+            and t - self.kick_t > self.cfg.timeout_sec
+        ):
             self.misses.append(round(self.kick_t, 3))
             self.state, self.kick_t, self.streak = None, None, 0
         if player is None or ball is None:
@@ -122,7 +128,13 @@ class WallPassCounter:
         dist, dx, dy = ball_distance(player, ball)
         if self.state == AWAY and dist > self.reach:
             self.reach, self.reach_dxdy = dist, (dx, dy)
-        zone = AT_PLAYER if dist <= self.cfg.near_ratio else AWAY if dist >= self.cfg.away_ratio else None
+        zone = (
+            AT_PLAYER
+            if dist <= self.cfg.near_ratio
+            else AWAY
+            if dist >= self.cfg.away_ratio
+            else None
+        )
         if zone is None:  # in between: keep the current state
             self.candidate = None
             return None
@@ -169,7 +181,10 @@ def _r(x: float | None, nd: int = 2) -> float | None:
 
 
 def wall_report(
-    reps: list[dict[str, Any]], misses: list[float], duration_sec: float, best_streak: int
+    reps: list[dict[str, Any]],
+    misses: list[float],
+    duration_sec: float,
+    best_streak: int,
 ) -> dict[str, Any]:
     """Coaching report for the wall drill."""
     n = len(reps)
@@ -203,7 +218,12 @@ def wall_report(
         parts["first_touch"] = 10 * max(0.0, min(1.0, 1 - (avg_hold - 0.6) / 1.9))
     if consistency is not None:
         parts["rhythm"] = consistency / 10
-    weights = {"accuracy": 0.35, "return_speed": 0.25, "first_touch": 0.25, "rhythm": 0.15}
+    weights = {
+        "accuracy": 0.35,
+        "return_speed": 0.25,
+        "first_touch": 0.25,
+        "rhythm": 0.15,
+    }
     total_w = sum(weights[k] for k in parts)
     score = sum(parts[k] * weights[k] for k in parts) / total_w if total_w else 0.0
 
@@ -227,21 +247,36 @@ def wall_report(
         "rating": {
             "rating": round(score, 1),
             "parts": {k: round(v, 1) for k, v in parts.items()},
-            "verdict": "excellent" if score >= 8 else "good" if score >= 6.5
-            else "average" if score >= 5 else "needs work",
+            "verdict": "excellent"
+            if score >= 8
+            else "good"
+            if score >= 6.5
+            else "average"
+            if score >= 5
+            else "needs work",
         },
     }
 
 
 def draw_wall_overlay(
-    frame, player: Detection | None, ball: tuple[float, float] | None, counter: WallPassCounter
+    frame,
+    player: Detection | None,
+    ball: tuple[float, float] | None,
+    counter: WallPassCounter,
 ) -> None:
     if player is not None:
         x1, y1, x2, y2 = map(int, player.box)
         color = (60, 200, 60) if counter.state == AT_PLAYER else (40, 160, 255)
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
         if ball is not None:
-            cv2.line(frame, ((x1 + x2) // 2, y2), tuple(map(int, ball)), color, 1, cv2.LINE_AA)
+            cv2.line(
+                frame,
+                ((x1 + x2) // 2, y2),
+                tuple(map(int, ball)),
+                color,
+                1,
+                cv2.LINE_AA,
+            )
     if ball is not None:
         cv2.circle(frame, tuple(map(int, ball)), 8, (255, 255, 255), 2, cv2.LINE_AA)
     last = counter.reps[-1] if counter.reps else None
@@ -253,5 +288,13 @@ def draw_wall_overlay(
     ]
     cv2.rectangle(frame, (5, 5), (300, 12 + 22 * len(lines)), (0, 0, 0), -1)
     for i, text in enumerate(lines):
-        cv2.putText(frame, text, (12, 28 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
-                    (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(
+            frame,
+            text,
+            (12, 28 + 22 * i),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
