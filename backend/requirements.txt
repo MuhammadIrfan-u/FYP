@@ -58,3 +58,11 @@ opencv-python-headless
 imageio-ffmpeg
 onnxruntime
 scipy
+
+# RAG passing-drill feedback (backend/Rag_Passes_Drill): PDF parsing, vector
+# index, local embeddings and the Gemini client. Previously undeclared, so a
+# fresh clone could not run ingest.py / drill_feedback.py.
+pymupdf>=1.24
+chromadb>=1.0
+sentence-transformers>=3.0
+google-genai>=1.0

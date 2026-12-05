@@ -5,6 +5,12 @@ The RAG lives in ``backend/Rag_Passes_Drill`` as a standalone package of scripts
 heavy imports (sentence-transformers, chromadb, google-genai) happen lazily on
 the first call. Any failure is logged and returns ``None`` so a missing index or
 API key never fails the pass-detection job itself.
+
+The returned dict holds the whole-drill sentence (``feedback``, ``stats``,
+``sources``, ``model``) plus ``timeline``: one coaching cue per
+``config.FEEDBACK_WINDOW_SEC`` of video, which the Passes tab pins to the
+scrubber. A transient Gemini outage degrades individual cues to fixed coaching
+lines (flagged ``grounded: False``) rather than losing the whole job.
 """
 
 from __future__ import annotations
@@ -28,6 +34,23 @@ def generate_drill_feedback(
         from drill_feedback import drill_feedback
 
         return drill_feedback(pass_events, duration_sec)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("Passes-drill feedback (RAG + Gemini) failed")
+        return None
+
+
+def create_feedback_session() -> Any | None:
+    """A ``FeedbackSession`` for progressive per-window feedback, or ``None``.
+
+    Returning ``None`` (missing index, missing dependency, no API key) lets the
+    video worker carry on without per-chunk feedback instead of failing the job.
+    """
+    try:
+        if str(RAG_DIR) not in sys.path:
+            sys.path.insert(0, str(RAG_DIR))
+        from drill_feedback import FeedbackSession
+
+        return FeedbackSession()
+    except Exception:
+        logger.exception("Could not start the passes-drill feedback session")
         return None

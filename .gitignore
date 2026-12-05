@@ -49,3 +49,12 @@ compress_video.py
 # OS generated files
 .DS_Store
 Thumbs.db
+# FYP report documents and working notes kept in the repo root only as local
+# reference material - not part of the codebase. Root-scoped (leading /) so
+# docs inside backend/ or frontend/ are unaffected.
+/*.docx
+/*.pdf
+/*.md
+!/README.md
+# Word lock files (~$name.docx)
+/~$*
