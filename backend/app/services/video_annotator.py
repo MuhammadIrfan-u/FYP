@@ -1393,6 +1393,7 @@ def run_chunked_annotation_worker(
                             timestamp=timestamp,
                             frame_w=width,
                             frame_h=height,
+                            frame=frame,
                         )
                         if (
                             pass_event is not None
@@ -1796,8 +1797,14 @@ def create_annotation_job(
     foul_detect_fn: Any = None,
     foul_class_confidences: dict[str, float] | None = None,
     reference: Any = None,
+    cache_key: str | None = None,
+    detection_logs: list[Any] | None = None,
 ) -> dict[str, Any]:
     """Initializes and launches a background chunked video annotation job.
+
+    With ``cache_key`` (video content + settings), a run that already finished
+    with the same key is returned straight from the cache, and a new run is
+    stored there when it completes.
 
     ``remote_video_url`` is downloaded by the worker when the video is not
     already on disk, so starting a job never waits on a transfer.
@@ -1805,6 +1812,18 @@ def create_annotation_job(
     another one was used instead - results would otherwise look valid while
     describing a different match.
     """
+    from app.services import analysis_cache
+
+    if cache_key:
+        cached = analysis_cache.lookup(cache_key, uploads_dir)
+        if cached is not None:
+            logger.info(f"Analysis cache hit: {cached['job_id']} ({cache_key})")
+            with JOBS_LOCK:
+                JOBS[cached["job_id"]] = cached
+            for log in detection_logs or []:
+                log.close()
+            return dict(cached)
+
     job_id = f"job_{uuid.uuid4().hex[:10]}"
     output_dir = uploads_dir / "jobs" / job_id
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1849,13 +1868,29 @@ def create_annotation_job(
         "full_relative_url": None,
         "error": None,
         "created_at": time.time(),
+        "from_cache": False,
     }
 
     with JOBS_LOCK:
         JOBS[job_id] = job_data
 
+    def run_and_cache(**kwargs: Any) -> None:
+        try:
+            run_chunked_annotation_worker(**kwargs)
+        finally:
+            for log in detection_logs or []:
+                logger.info(
+                    f"Detection log {log.path.name}: {log.hits} frames reused, "
+                    f"{log.misses} analysed"
+                )
+                log.close()
+        if cache_key:
+            with JOBS_LOCK:
+                final = dict(JOBS.get(job_id) or {})
+            analysis_cache.store(cache_key, final, uploads_dir)
+
     thread = threading.Thread(
-        target=run_chunked_annotation_worker,
+        target=run_and_cache,
         kwargs={
             "job_id": job_id,
             "video_source_path": video_source_path,

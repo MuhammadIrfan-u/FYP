@@ -10,6 +10,8 @@ import type {
 } from '@/types/football';
 import { fetchTacticalHeatmaps, type MatchLogUrls } from '@/lib/yoloApi';
 import { TacticalHeatmap } from '@/components/common/TacticalHeatmap';
+import { PassNetwork } from '@/components/common/PassNetwork';
+import { PassMap } from '@/components/common/PassMap';
 
 interface MatchStatsPanelProps {
   stats: MatchStats;
@@ -257,6 +259,27 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({ stats, logs, t
         <div className="p-4 rounded-2xl bg-white border border-[#E8E3D8] text-xs text-[#858585]">
           Tactical heatmap will appear after the first analysed chunk.
         </div>
+      )}
+
+      {/* Pass map: direction of every pass, with its time */}
+      {stats.pass_map && (
+        <PassMap
+          passes={stats.pass_map}
+          pitch={stats.pitch ?? { length: 105, width: 68 }}
+          color={color}
+          teamName={(t) => name(t)}
+        />
+      )}
+
+      {/* Pass network: who passes to whom, on the pitch */}
+      {stats.pass_network_nodes && (
+        <PassNetwork
+          edges={stats.pass_network}
+          nodes={stats.pass_network_nodes}
+          pitch={stats.pitch ?? { length: 105, width: 68 }}
+          color={color}
+          teamName={(t) => name(t)}
+        />
       )}
 
       {/* Player table */}

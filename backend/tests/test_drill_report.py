@@ -57,3 +57,46 @@ def test_state_machine_records_hold_and_breakdowns():
     assert ev and abs(ev.hold_sec - 0.8) < 1e-9
     sm.update(None, 3.0)  # no possession for > 1 s -> breakdown
     assert sm.breakdowns == [1.2]
+
+
+def test_ball_travel_positions_and_ratings(tmp_path):
+    import numpy as np
+
+    from drills.drill_metrics import (
+        FrameSample,
+        ball_travel_times,
+        position_stats,
+        rate_players,
+        render_heatmaps,
+    )
+
+    left, right = (100, 100, 140, 200), (600, 100, 640, 200)
+    track = []
+    for i in range(60):  # 30 fps, 2 s
+        t = i / 30
+        if t < 0.5:
+            ball = (120, 190)  # at LEFT's feet
+        elif t < 1.5:
+            ball = (120 + (t - 0.5) * 500, 190)  # rolling across
+        else:
+            ball = (620, 190)  # at RIGHT's feet
+        track.append(FrameSample(t, ball, [("LEFT", left), ("RIGHT", right)]))
+    passes = [_p(1, "LEFT", "RIGHT", 1.6)]
+    flight = ball_travel_times(track, passes)[0]
+    assert 0.8 < flight < 1.2  # left the passer ~0.5 s, reached the receiver ~1.4 s
+
+    pos = position_stats(track, 800, 400)
+    assert pos["LEFT"]["stability"] == 100  # never moved
+    paths = render_heatmaps(track, np.zeros((400, 800, 3), np.uint8), tmp_path, pos)
+    assert (tmp_path / paths["ball"]).exists() and (tmp_path / paths["players"]).exists()
+
+    passes[0]["ball_travel_sec"] = flight
+    r = drill_report(passes, 2.0, 2, positions=pos)
+    assert r["ball_travel"]["measured_passes"] == 1
+    assert r["players"]["LEFT"]["avg_ball_travel_sec"] == round(flight, 2)
+    ratings = r["ratings"]
+    assert set(ratings) == {"LEFT", "RIGHT"}
+    assert 0 <= ratings["LEFT"]["rating"] <= 10
+    assert "pass_speed" in ratings["LEFT"]["parts"]
+    assert "pass_speed" not in ratings["RIGHT"]["parts"]  # made no passes
+    assert rate_players({}, {}, 2) == {}

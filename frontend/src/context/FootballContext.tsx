@@ -29,6 +29,9 @@ import {
   getBackgroundJobStatus,
 } from '@/lib/yoloApi';
 
+// sessions.video_path for videos kept only on the local backend (not in Storage)
+const BACKEND_PATH_PREFIX = 'backend:';
+
 interface AIChatMessage {
   id: string;
   sender: 'user' | 'coach';
@@ -303,7 +306,12 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         dribbles: 0,
         sprints: sess.total_sprints ?? 0,
       },
-      videoPath: sess.video_path,
+      ...(sess.video_path?.startsWith(BACKEND_PATH_PREFIX)
+        ? {
+            savedFilename: sess.video_path.slice(BACKEND_PATH_PREFIX.length),
+            videoUrl: `http://127.0.0.1:8000/api/videos/${sess.video_path.slice(BACKEND_PATH_PREFIX.length)}`,
+          }
+        : { videoPath: sess.video_path }),
       userId: sess.user_id,
       rawDurationSeconds: sess.video_duration_seconds ?? undefined,
     };
@@ -413,27 +421,44 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setUploadProgress(65);
 
-      // 5. If user is logged in to Supabase, save to Supabase Storage and DB
+      // 5. If user is logged in to Supabase, save to Supabase Storage and DB.
+      // If Storage rejects the file (e.g. over the project's upload size limit),
+      // the session is still saved and points at the copy on the local backend.
       let storagePath: string | undefined = undefined;
       if (user) {
         const sanitizedFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-        storagePath = `${user.id}/${sessionId}/${sanitizedFileName}`;
-
+        const wantedPath = `${user.id}/${sessionId}/${sanitizedFileName}`;
+        let rowPath: string | undefined;
         try {
           const { error: uploadError } = await supabase.storage
             .from(STORAGE_BUCKET_NAME)
-            .upload(storagePath, file, { cacheControl: '3600', upsert: false });
-
+            .upload(wantedPath, file, { cacheControl: '3600', upsert: false });
           if (!uploadError) {
-            await supabase.from('sessions').insert({
+            storagePath = wantedPath;
+            rowPath = wantedPath;
+          } else {
+            console.warn('Supabase Storage upload failed:', uploadError.message);
+            if (backendSavedName) rowPath = `${BACKEND_PATH_PREFIX}${backendSavedName}`;
+            showToast(
+              backendSavedName
+                ? `Cloud storage refused the file (${uploadError.message}); using the local backend copy.`
+                : `Cloud storage refused the file: ${uploadError.message}`
+            );
+          }
+          if (rowPath) {
+            const { error: rowError } = await supabase.from('sessions').insert({
               id: sessionId,
               user_id: user.id,
               title: sessionTitle,
-              video_path: storagePath,
-              original_file_name: file.name,
+              video_path: rowPath,
+              original_file_name: backendSavedName || file.name,
               video_duration_seconds: durationSec,
               status: 'uploaded',
             });
+            if (rowError) {
+              console.warn('Saving the session failed:', rowError.message);
+              showToast(`Session not saved: ${rowError.message}`);
+            }
           }
         } catch (sbErr) {
           console.warn('Supabase session persistence notice:', sbErr);

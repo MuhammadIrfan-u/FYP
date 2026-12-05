@@ -1,7 +1,7 @@
 {
-  "video_filename": "merged_cam1_cam2_50315f74_2f32857a.mp4",
-  "image_width": 4096,
-  "image_height": 1079,
+  "video_filename": "merged_cam1_cam2_2d47eb52_b75f558b.mp4",
+  "image_width": 4088,
+  "image_height": 1080,
   "goals": [
     {
       "id": "goal_1",
@@ -9,20 +9,20 @@
       "label": "Goal 1",
       "points": {
         "post_left_bottom": [
-          17.883,
-          33.448
+          17.884,
+          33.444
         ],
         "post_right_bottom": [
-          20.518,
+          20.519,
           29.62
         ],
         "post_right_top": [
           20.237,
-          25.292
+          25.296
         ],
         "post_left_top": [
           17.529,
-          28.703
+          28.704
         ]
       }
     },
@@ -33,19 +33,19 @@
       "points": {
         "post_left_bottom": [
           78.589,
-          27.349
+          27.352
         ],
         "post_right_bottom": [
           81.26,
-          30.686
+          30.685
         ],
         "post_right_top": [
-          81.577,
-          26.006
+          81.578,
+          26.009
         ],
         "post_left_top": [
           78.889,
-          22.817
+          22.815
         ]
       }
     }

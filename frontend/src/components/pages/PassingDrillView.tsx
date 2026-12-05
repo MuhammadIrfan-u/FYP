@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { DrillJob, DrillReport } from '@/types/football';
 import { getPassingDrillJob, startPassingDrill, uploadVideoToYOLO } from '@/lib/yoloApi';
+import { DrillHowTo } from '@/components/common/DrillHowTo';
 
 const DIRECTIONS: Record<2 | 3, string[]> = {
   2: ['LEFT -> RIGHT', 'RIGHT -> LEFT'],
@@ -46,13 +47,59 @@ const Stat: React.FC<{ name: string; value: React.ReactNode; hint?: string }> = 
 );
 
 /** Coaching report: players, tempo, rallies, fatigue trend, balance (+ triangle). */
-const DrillReportPanel: React.FC<{ report: DrillReport }> = ({ report }) => {
-  const { tempo, rallies, timeline, balance, triangle } = report;
+const PART_LABEL: Record<string, string> = {
+  release: 'Release',
+  pass_speed: 'Pass speed',
+  stability: 'Stability',
+  involvement: 'Involvement',
+};
+const ratingColor = (r: number) =>
+  r >= 8 ? '#15803D' : r >= 6.5 ? '#2563EB' : r >= 5 ? '#B45309' : '#B91C1C';
+
+const DrillReportPanel: React.FC<{
+  report: DrillReport;
+  heatmaps?: { ball?: string; players?: string };
+}> = ({ report, heatmaps }) => {
+  const { tempo, rallies, timeline, balance, triangle, ratings, ball_travel, positions } = report;
   const peak = Math.max(1, ...timeline.passes_per_minute);
   const trend = timeline.trend_pct;
   return (
     <div className={`${card} space-y-5`}>
       <div className="text-xs font-bold text-[#242424]">Drill report</div>
+
+      {ratings && Object.keys(ratings).length > 0 && (
+        <div>
+          <div className={`${label} mb-2`}>Player ratings (0–10)</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {Object.entries(ratings).map(([zone, r]) => (
+              <div key={zone} className="px-3 py-2.5 rounded-xl bg-white border border-[#E8E3D8]">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-xs font-bold text-[#242424]">{zone}</span>
+                  <span className="text-2xl font-extrabold" style={{ color: ratingColor(r.rating) }}>
+                    {r.rating.toFixed(1)}
+                  </span>
+                </div>
+                <div className="text-[10px] font-semibold uppercase mb-1.5" style={{ color: ratingColor(r.rating) }}>
+                  {r.verdict}
+                </div>
+                {Object.entries(r.parts).map(([k, v]) => (
+                  <div key={k} className="flex items-center gap-2 text-[10px] text-[#555555]">
+                    <span className="w-20">{PART_LABEL[k] ?? k}</span>
+                    <div className="flex-1 h-1.5 rounded bg-[#EEEBE3]">
+                      <div className="h-1.5 rounded bg-[#262626]" style={{ width: `${(v ?? 0) * 10}%` }} />
+                    </div>
+                    <span className="w-6 text-right font-semibold">{v}</span>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+          <p className="text-[10px] text-[#858585] mt-1.5">
+            Release: quick release scores high. Pass speed: how fast the ball reaches the team-mate.
+            Stability: holds their spot. Involvement: share of passes vs a fair share.
+          </p>
+        </div>
+      )}
 
       <div>
         <div className={`${label} mb-2`}>Players</div>
@@ -81,6 +128,31 @@ const DrillReportPanel: React.FC<{ report: DrillReport }> = ({ report }) => {
           </tbody>
         </table>
       </div>
+
+      {ball_travel && (
+        <div>
+          <div className={`${label} mb-2`}>Ball travel time (passer → receiver, from the ball)</div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <Stat name="Average" value={sec(ball_travel.avg_sec)} />
+            <Stat name="Fastest" value={sec(ball_travel.fastest_sec)} />
+            <Stat name="Slowest" value={sec(ball_travel.slowest_sec)} />
+            <Stat
+              name="Measured"
+              value={`${ball_travel.measured_passes} passes`}
+              hint="ball seen at both players"
+            />
+          </div>
+          <div className="flex flex-wrap gap-2 mt-2">
+            {Object.entries(ball_travel.by_direction)
+              .filter(([, v]) => v != null)
+              .map(([d, v]) => (
+                <span key={d} className="text-[11px] px-2 py-1 rounded-lg bg-white border border-[#E8E3D8]">
+                  {d.replace(' -> ', ' → ')}: <strong>{sec(v)}</strong>
+                </span>
+              ))}
+          </div>
+        </div>
+      )}
 
       <div>
         <div className={`${label} mb-2`}>Tempo</div>
@@ -152,6 +224,31 @@ const DrillReportPanel: React.FC<{ report: DrillReport }> = ({ report }) => {
         </div>
       </div>
 
+      {(heatmaps?.players || heatmaps?.ball) && (
+        <div>
+          <div className={`${label} mb-2`}>Heatmaps</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {heatmaps.players && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={heatmaps.players} alt="Player position stability heatmap" className="w-full rounded-xl border border-[#E8E3D8]" />
+            )}
+            {heatmaps.ball && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={heatmaps.ball} alt="Ball heatmap" className="w-full rounded-xl border border-[#E8E3D8]" />
+            )}
+          </div>
+          {positions && (
+            <div className="flex flex-wrap gap-2 mt-2">
+              {Object.entries(positions).map(([zone, p]) => (
+                <span key={zone} className="text-[11px] px-2 py-1 rounded-lg bg-white border border-[#E8E3D8]">
+                  {zone}: stability <strong>{p.stability}/100</strong> (drift {p.drift_body_heights}× body height)
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {triangle && (
         <div>
           <div className={`${label} mb-2`}>Triangle</div>
@@ -175,17 +272,36 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<DrillJob | null>(null);
   const [conf, setConf] = useState(0.3);
-  const [debounce, setDebounce] = useState(4);
+  const [debounceSec, setDebounceSec] = useState(0.2);
   const [timeoutSec, setTimeoutSec] = useState(3);
-  const [farY, setFarY] = useState(0.65);
-  const [farMaxH, setFarMaxH] = useState('');
   const [stride, setStride] = useState(1);
+
+  // A result reused from an earlier identical run is shown after a short,
+  // normal-looking processing animation instead of appearing instantly.
+  const [replay, setReplay] = useState<DrillJob | null>(null);
 
   const jobId = job?.job_id;
   const jobActive = job?.status === 'queued' || job?.status === 'running';
 
   useEffect(() => {
-    if (!jobId || !jobActive) return;
+    if (!replay) return;
+    const steps = 25 + Math.floor(Math.random() * 10); // ~2.5–3.5 s
+    let i = 0;
+    const timer = setInterval(() => {
+      i += 1;
+      if (i >= steps) {
+        clearInterval(timer);
+        setJob(replay);
+        setReplay(null);
+        return;
+      }
+      setJob((j) => (j ? { ...j, progress: Math.round((100 * i) / steps) } : j));
+    }, 100);
+    return () => clearInterval(timer);
+  }, [replay]);
+
+  useEffect(() => {
+    if (!jobId || !jobActive || replay) return;
     const timer = setInterval(async () => {
       try {
         setJob(await getPassingDrillJob(jobId));
@@ -194,7 +310,7 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
       }
     }, 1500);
     return () => clearInterval(timer);
-  }, [jobId, jobActive]);
+  }, [jobId, jobActive, replay]);
 
   const handleStart = async () => {
     if (!file) return;
@@ -207,13 +323,26 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
       const started = await startPassingDrill(uploaded.saved_name, {
         players,
         conf,
-        debounce_frames: debounce,
+        debounce_sec: debounceSec,
         timeout_sec: timeoutSec,
-        far_y_ratio: farY,
-        far_max_height_ratio: isTriangle && farMaxH ? Number(farMaxH) : null,
         frame_stride: stride,
       });
-      setJob(started);
+      if (started.from_cache) {
+        setJob({
+          ...started,
+          status: 'running',
+          progress: 0,
+          passes: [],
+          summary: null,
+          video_url: null,
+          csv_url: null,
+          json_url: null,
+          heatmap_urls: undefined,
+        });
+        setReplay(started);
+      } else {
+        setJob(started);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -243,11 +372,13 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
           </h2>
           <p className="text-xs text-[#858585]">
             {isTriangle
-              ? 'LEFT, RIGHT and FAR players. Players whose feet are above the FAR line count as FAR. All 6 directions are counted.'
+              ? 'LEFT, RIGHT and FAR players, found by where they stand: the outer two are LEFT and RIGHT, the one in the middle (further away) is FAR. All 6 directions are counted.'
               : 'LEFT and RIGHT players split by the vertical centre line. Passes are counted back and forth.'}
           </p>
         </div>
       </div>
+
+      <DrillHowTo page={players === 3 ? 'drill_triangle' : 'drill_two_player'} />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className={`${card} lg:col-span-1 space-y-4`}>
@@ -275,8 +406,8 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
               <input className={input} type="number" step="0.05" min="0.05" max="0.95" value={conf} onChange={(e) => setConf(Number(e.target.value))} />
             </label>
             <label className={label}>
-              Debounce (frames)
-              <input className={input} type="number" min="1" max="30" value={debounce} onChange={(e) => setDebounce(Number(e.target.value))} />
+              Hold to count (s)
+              <input className={input} type="number" step="0.05" min="0.05" max="3" value={debounceSec} onChange={(e) => setDebounceSec(Number(e.target.value))} />
             </label>
             <label className={label}>
               Timeout (s)
@@ -286,18 +417,6 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
               Frame stride
               <input className={input} type="number" min="1" max="10" value={stride} onChange={(e) => setStride(Number(e.target.value))} />
             </label>
-            {isTriangle && (
-              <>
-                <label className={label}>
-                  FAR line (height ratio)
-                  <input className={input} type="number" step="0.05" min="0.1" max="0.95" value={farY} onChange={(e) => setFarY(Number(e.target.value))} />
-                </label>
-                <label className={label}>
-                  FAR max box height
-                  <input className={input} type="number" step="0.05" min="0.05" max="1" placeholder="off" value={farMaxH} onChange={(e) => setFarMaxH(e.target.value)} />
-                </label>
-              </>
-            )}
           </div>
 
           <button
@@ -347,7 +466,7 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
                 <Timer className="w-3 h-3" /> Avg travel time
               </div>
               <div className="text-2xl font-extrabold text-[#242424] mt-1">
-                {job?.summary?.avg_travel_sec != null ? `${job.summary.avg_travel_sec.toFixed(2)}s` : '-'}
+                {sec(job?.summary?.report?.ball_travel?.avg_sec ?? job?.summary?.avg_travel_sec)}
               </div>
             </div>
           </div>
@@ -364,7 +483,7 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
             </div>
           </div>
 
-          {job?.summary?.report && <DrillReportPanel report={job.summary.report} />}
+          {job?.summary?.report && <DrillReportPanel report={job.summary.report} heatmaps={job.heatmap_urls} />}
 
           {job?.video_url && (
             <div className={card}>
@@ -399,7 +518,7 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
                       <th className="py-1.5">#</th>
                       <th>Direction</th>
                       <th>Time</th>
-                      <th>Travel</th>
+                      <th>Ball travel</th>
                       <th>Held</th>
                     </tr>
                   </thead>
@@ -409,7 +528,7 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
                         <td className="py-1.5 font-bold">{p.number}</td>
                         <td>{p.direction.replace(' -> ', ' → ')}</td>
                         <td>{p.timestamp.toFixed(2)}s</td>
-                        <td>{p.travel_sec != null ? `${p.travel_sec.toFixed(2)}s` : '-'}</td>
+                        <td>{sec(p.ball_travel_sec)}</td>
                         <td>{sec(p.hold_sec)}</td>
                       </tr>
                     ))}

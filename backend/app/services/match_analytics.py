@@ -1063,7 +1063,29 @@ class MatchAnalytics:
                     self.pass_network.items(), key=lambda kv: -kv[1]
                 )
             ],
+            "pass_network_nodes": self._pass_network_nodes(),
+            "pass_map": pass_map(self.events),
         }
+
+    def _pass_network_nodes(self) -> list[dict[str, Any]]:
+        """Every player in the pass network at their average pitch position."""
+        ids = {i for edge in self.pass_network for i in edge}
+        nodes = []
+        for tid in sorted(ids):
+            ps = self.players.get(tid)
+            if ps is None or not ps.samples:
+                continue
+            nodes.append(
+                {
+                    "id": tid,
+                    "team": ps.team,
+                    "x": round(ps.sum_x / ps.samples, 1),
+                    "y": round(ps.sum_y / ps.samples, 1),
+                    "passes": ps.passes_completed,
+                    "received": ps.passes_received,
+                }
+            )
+        return nodes
 
     def flush(self) -> None:
         for f in (self._players_csv, self._ball_csv):
@@ -1074,3 +1096,28 @@ class MatchAnalytics:
         for f in (self._players_csv, self._ball_csv):
             if f is not None and not f.closed:
                 f.close()
+
+
+PASS_MAP_TYPES = ("pass", "interception")
+
+
+def pass_map(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every pass (and intercepted pass) with pitch start/end, for the pass-direction map."""
+    out = []
+    for e in events:
+        if e.get("type") not in PASS_MAP_TYPES:
+            continue
+        start, end = e.get("start"), e.get("end")
+        if not start or not end:
+            continue
+        out.append({
+            "id": e.get("id"),
+            "type": e["type"],
+            "timestamp": e.get("timestamp"),
+            "team": e.get("team"),
+            "start": [round(float(start[0]), 2), round(float(start[1]), 2)],
+            "end": [round(float(end[0]), 2), round(float(end[1]), 2)],
+            "completed": e["type"] == "pass" and e.get("completed", True) is not False,
+            "distance_m": e.get("distance_m"),
+        })
+    return out

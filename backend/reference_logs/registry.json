@@ -1,21 +1,38 @@
-﻿{
-    "pairs":  [
-                  {
-                      "id":  "118578_panorama_1st_half_29_to_31",
-                      "log_file":  "events.json",
-                      "note":  "Hand-logged events on the merged panorama timeline (sync point = 0 s). Team 0 defends the right goal.",
-                      "sources":  [
-                                      {
-                                          "name":  "region 1.mp4",
-                                          "size_bytes":  105669946,
-                                          "sha256":  "afdedd7b3fb0161c5d4e73f559ab794de763ed03d1b215470e44093e0f27a12c"
-                                      },
-                                      {
-                                          "name":  "region 2.mp4",
-                                          "size_bytes":  77578438,
-                                          "sha256":  "3c2fb3980038f838abb059b37dfdb186dd6087085bba0e13cc103f84ffd0c177"
-                                      }
-                                  ]
-                  }
-              ]
+{
+    "pairs": [
+        {
+            "id": "118578_panorama_1st_half_29_to_31",
+            "log_file": "events.json",
+            "note": "Hand-logged events on the merged panorama timeline (sync point = 0 s). Team 0 defends the right goal.",
+            "sources": [
+                {
+                    "name": "region 1.mp4",
+                    "size_bytes": 105669946,
+                    "sha256": "afdedd7b3fb0161c5d4e73f559ab794de763ed03d1b215470e44093e0f27a12c"
+                },
+                {
+                    "name": "region 2.mp4",
+                    "size_bytes": 77578438,
+                    "sha256": "3c2fb3980038f838abb059b37dfdb186dd6087085bba0e13cc103f84ffd0c177"
+                }
+            ]
+        },
+        {
+            "id": "118578_panorama_1st_half_0_to_2",
+            "log_file": "events.json",
+            "note": "Hand-logged events on the merged video timeline (merged_cam1_cam2_1c9fedb9.mp4, 229.28 s). Team 0 (Team A) attacks left to right in the 1st half; Team 1 scores in the left goal at 207.95 s.",
+            "sources": [
+                {
+                    "name": "region 1_combined.mp4",
+                    "size_bytes": 212488023,
+                    "sha256": "42bc51b6ff7c86952786b12b9e13ad087cd3091c597ff2378248719e1a7a0bce"
+                },
+                {
+                    "name": "region 2_combined.mp4",
+                    "size_bytes": 155436424,
+                    "sha256": "a31e1f59736ce0e3b6e7ea9c8d52baa249c63a6347bbd45f18b8b3cae7bc1a9b"
+                }
+            ]
+        }
+    ]
 }

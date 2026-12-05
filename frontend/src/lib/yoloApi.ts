@@ -842,6 +842,7 @@ export interface PassingDrillOptions {
   players: 2 | 3;
   conf?: number;
   debounce_frames?: number;
+  debounce_sec?: number | null;
   timeout_sec?: number;
   far_y_ratio?: number;
   far_max_height_ratio?: number | null;
@@ -855,7 +856,54 @@ function withDrillUrls(job: DrillJob): DrillJob {
     video_url: job.video_url ? normalizeVideoUrl(job.video_url) : null,
     csv_url: job.csv_url ? normalizeVideoUrl(job.csv_url) : null,
     json_url: job.json_url ? normalizeVideoUrl(job.json_url) : null,
+    heatmap_urls: job.heatmap_urls
+      ? Object.fromEntries(
+          Object.entries(job.heatmap_urls).map(([k, v]) => [k, v ? normalizeVideoUrl(v) : v])
+        )
+      : job.heatmap_urls,
   };
+}
+
+export interface WallDrillOptions {
+  conf?: number;
+  debounce_sec?: number;
+  near_ratio?: number;
+  away_ratio?: number;
+  timeout_sec?: number;
+  frame_stride?: number;
+  max_duration?: number | null;
+}
+
+/** Wall passing drill; poll it with getPassingDrillJob (same job store). */
+export async function startWallDrill(
+  videoFilename: string,
+  options: WallDrillOptions,
+): Promise<DrillJob> {
+  const res = await fetch(`${YOLO_API_BASE}/api/drills/wall`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ video_filename: videoFilename, ...options }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to start wall drill (${res.status}): ${await res.text()}`);
+  }
+  return withDrillUrls(await res.json());
+}
+
+export async function startConeDrill(
+  videoFilename: string,
+  drill: import('@/types/football').ConeDrillKind,
+  targetLaps = 8,
+): Promise<DrillJob> {
+  const res = await fetch(`${YOLO_API_BASE}/api/drills/cone`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ video_filename: videoFilename, drill, target_laps: targetLaps }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to start cone drill (${res.status}): ${await res.text()}`);
+  }
+  return withDrillUrls(await res.json());
 }
 
 export async function startPassingDrill(

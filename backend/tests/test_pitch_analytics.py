@@ -275,6 +275,10 @@ def test_completed_pass_and_possession(tmp_path):
     assert s["teams"]["team_1"]["pass_accuracy"] == 100.0
     assert s["possession_percent"]["team_1"] == 100.0
     assert s["pass_network"] == [{"from": 1, "to": 2, "count": 1}]
+    nodes = {n["id"]: n for n in s["pass_network_nodes"]}
+    assert set(nodes) == {1, 2}
+    assert nodes[1]["passes"] == 1 and nodes[2]["received"] == 1
+    assert all(0 <= n["x"] <= 105 and 0 <= n["y"] <= 68 for n in nodes.values())
     a.close()
     players_csv = (tmp_path / "players_log.csv").read_text().splitlines()
     ball_csv = (tmp_path / "ball_log.csv").read_text().splitlines()
@@ -570,3 +574,19 @@ def test_background_annotate_requires_calibration(
         data={"video_filename": "nocal.mp4", "require_calibration": "true"},
     )
     assert res.status_code == 409
+
+
+def test_pass_map_keeps_passes_with_positions_only():
+    from app.services.match_analytics import pass_map
+
+    events = [
+        {"id": "a", "type": "pass", "timestamp": 3.0, "team": 1, "start": [10, 20], "end": [30, 25]},
+        {"id": "b", "type": "interception", "timestamp": 9.5, "team": 2, "start": [40, 30], "end": [50, 10]},
+        {"id": "c", "type": "pass", "timestamp": 12.0, "team": 1, "start": [1, 1], "end": [2, 2], "completed": False},
+        {"id": "d", "type": "pass", "timestamp": 15.0, "team": 1},  # no positions
+        {"id": "e", "type": "foul", "timestamp": 4.0, "start": [5, 5], "end": [5, 5]},
+    ]
+    out = pass_map(events)
+    assert [p["id"] for p in out] == ["a", "b", "c"]
+    assert out[0]["completed"] and not out[1]["completed"] and not out[2]["completed"]
+    assert out[1]["timestamp"] == 9.5 and out[0]["end"] == [30.0, 25.0]

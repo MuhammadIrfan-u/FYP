@@ -60,7 +60,7 @@ def test_process_drill_video_counts_and_writes_logs(tmp_path):
     _make_video(video, len(script))
     out = tmp_path / "out"
     summary = process_drill_video(
-        video, out, DrillConfig(), ScriptedModel(script), write_video=False
+        video, out, DrillConfig(debounce_sec=None), ScriptedModel(script), write_video=False
     )
     assert summary["total_passes"] == 2
     assert summary["counts"] == {"LEFT -> RIGHT": 1, "RIGHT -> LEFT": 1}
@@ -77,7 +77,7 @@ def test_start_drill_job_sync_reports_urls(tmp_path):
         video,
         tmp_path / "drills",
         "/api/videos/drills",
-        DrillConfig(),
+        DrillConfig(debounce_sec=None),
         model_loader=lambda _p: ScriptedModel(script),
         run_async=False,
     )
@@ -85,3 +85,34 @@ def test_start_drill_job_sync_reports_urls(tmp_path):
     assert job["summary"]["total_passes"] == 1
     assert job["video_url"].endswith("/drill_annotated.mp4")
     assert (tmp_path / "drills" / job["job_id"] / "drill_annotated.mp4").exists()
+
+
+def test_rerun_of_same_drill_comes_from_cache(tmp_path):
+    script = [40] * 8 + [280] * 8
+    video = tmp_path / "d.mp4"
+    _make_video(video, len(script))
+    root = tmp_path / "drills"
+    loads = []
+
+    def loader(_p):
+        loads.append(1)
+        return ScriptedModel(script)
+
+    def run(path, cfg):
+        return start_drill_job(
+            path, root, "/api/videos/drills", cfg, model_loader=loader, run_async=False
+        )
+
+    cfg = DrillConfig(num_players=3, debounce_sec=None)
+    first = run(video, cfg)
+    assert first["status"] == "completed" and not first["from_cache"]
+
+    copy = tmp_path / "reuploaded_copy.mp4"  # the page re-uploads under a new name
+    copy.write_bytes(video.read_bytes())
+    again = run(copy, cfg)
+    assert again["from_cache"] and again["job_id"] == first["job_id"]
+    assert again["summary"] == first["summary"]
+    assert len(loads) == 1  # the model never ran the second time
+
+    changed = run(video, DrillConfig(num_players=3, debounce_sec=None, far_y_ratio=0.7))
+    assert not changed["from_cache"] and len(loads) == 2  # new setting -> new run

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from ultralytics import YOLO
 
 from app import model_config
+from app.services import analysis_cache, reference_events
 from app.services.ball_tracker import BallTracker
 from app.services.drill_jobs import get_drill_job, start_drill_job
 from app.services.goal_landmarks import (
@@ -47,7 +48,6 @@ from app.services.team_possession import (
     reset_session_tracker,
 )
 from app.services.tiled_inference import detect_frame
-from app.services import reference_events
 from app.services.video_annotator import (
     create_annotation_job,
     get_job_status,
@@ -1182,8 +1182,50 @@ def start_background_annotation(
             except (OSError, ValueError, KeyError) as e:
                 logger.warning(f"Reference log for {pair['id']} unreadable: {e}")
 
-    # 4. Create job and start background progressive processing
+    # 4. Cache: same video bytes -> reuse the finished run's logs.
+    run_cache_key = None
+    if target_video_path is not None and target_video_path.exists():
+        try:
+            # Video content only: landmarks/settings changes reuse the stored run.
+            run_cache_key = analysis_cache.video_key(target_video_path)
+        except OSError as e:
+            logger.warning(f"Analysis cache key failed: {e}")
+
+    # 4b. Per-frame detection logs: every analysed frame's detections are saved
+    # as the run goes (so each finished 5 s chunk's logs survive a stop/crash),
+    # and a re-run of the same video reuses them instead of running the model.
+    detect_fn = _make_detect_fn(confidence_threshold, parsed_class_confidences)
+    foul_fn = (lambda frame: run_foul_model(frame, foul_confidences)) if run_fouls else None
+    detection_logs = []
+    if target_video_path is not None and target_video_path.exists():
+        try:
+            det_settings = {
+                "model": model_config.ACTIVE_MODEL_FILENAME,
+                "imgsz": model_config.INFER_IMGSZ,
+                "confidence_threshold": confidence_threshold,
+                "class_confidences": parsed_class_confidences,
+            }
+            main_log = analysis_cache.DetectionLog(analysis_cache.detection_log_path(
+                UPLOADS_DIR, target_video_path, det_settings, "main"))
+            detect_fn = main_log.wrap(detect_fn)
+            detection_logs.append(main_log)
+            if foul_fn is not None:
+                foul_log = analysis_cache.DetectionLog(analysis_cache.detection_log_path(
+                    UPLOADS_DIR, target_video_path,
+                    {"foul_confidences": foul_confidences}, "fouls"))
+                foul_fn = foul_log.wrap(foul_fn)
+                detection_logs.append(foul_log)
+            logger.info(
+                f"Detection log: {len(main_log.cache)} frames already analysed for "
+                f"{target_video_path.name}"
+            )
+        except OSError as e:
+            logger.warning(f"Detection log unavailable: {e}")
+
+    # 5. Create job and start background progressive processing
     job = create_annotation_job(
+        detection_logs=detection_logs,
+        cache_key=run_cache_key,
         reference=reference,
         video_source_path=target_video_path,
         remote_video_url=remote_url,
@@ -1196,16 +1238,12 @@ def start_background_annotation(
         parse_detections_fn=parse_detections,
         model_obj=model,
         infer_fps=infer_fps,
-        detect_fn=_make_detect_fn(confidence_threshold, parsed_class_confidences),
+        detect_fn=detect_fn,
         pitch_mapper=pitch_mapper,
         max_duration_sec=max_duration,
         passes_only=passes_only,
         goal_mouths=goal_mouths,
-        foul_detect_fn=(
-            (lambda frame: run_foul_model(frame, foul_confidences))
-            if run_fouls
-            else None
-        ),
+        foul_detect_fn=foul_fn,
         foul_class_confidences=foul_confidences if run_fouls else None,
     )
 
@@ -1224,7 +1262,10 @@ def start_background_annotation(
         "detect_fouls": run_fouls,
         "foul_model_loaded": FOUL_MODEL_LOADED,
         "events_source": "reference_log" if reference else "detected",
-        "message": "Background annotation started. 5-second subvideos will stream progressively as they finish.",
+        "from_cache": bool(job.get("from_cache")),
+        "message": "Loaded from cache: this video was already analysed with these settings."
+        if job.get("from_cache")
+        else "Background annotation started. 5-second subvideos will stream progressively as they finish.",
     }
 
 
@@ -1540,7 +1581,9 @@ class PassingDrillRequest(BaseModel):
     video_filename: str
     players: int = Field(2, ge=2, le=3)
     conf: float = Field(0.3, gt=0, lt=1)
-    debounce_frames: int = Field(4, ge=1, le=30)
+    # Seconds a player must hold the ball to count; frames only if sec is null.
+    debounce_sec: float | None = Field(0.2, gt=0, le=3)
+    debounce_frames: int = Field(4, ge=1, le=120)
     timeout_sec: float = Field(3.0, gt=0, le=30)
     far_y_ratio: float = Field(0.65, gt=0, lt=1)
     far_max_height_ratio: float | None = Field(None, gt=0, le=1)
@@ -1560,6 +1603,7 @@ def start_passing_drill(req: PassingDrillRequest):
         num_players=req.players,
         conf=req.conf,
         debounce_frames=req.debounce_frames,
+        debounce_sec=req.debounce_sec,
         timeout_sec=req.timeout_sec,
         far_y_ratio=req.far_y_ratio,
         far_max_height_ratio=req.far_max_height_ratio,
@@ -1573,6 +1617,88 @@ def start_passing_drill(req: PassingDrillRequest):
         cfg,
         frame_stride=req.frame_stride,
         max_duration=req.max_duration,
+    )
+
+
+class WallDrillRequest(BaseModel):
+    video_filename: str
+    conf: float = Field(0.3, gt=0, lt=1)
+    debounce_sec: float = Field(0.15, gt=0, le=2)
+    near_ratio: float = Field(0.45, gt=0, le=3)
+    away_ratio: float = Field(0.7, gt=0, le=10)
+    timeout_sec: float = Field(4.0, gt=0, le=30)
+    frame_stride: int = Field(1, ge=1, le=10)
+    max_duration: float | None = Field(None, gt=0)
+
+
+@app.post("/api/drills/wall")
+def start_wall_drill(req: WallDrillRequest):
+    """Counts wall passes: ball leaves the player, hits the wall, comes back."""
+    from app.services.drill_jobs import process_wall_video
+    from drills.wall_drill import WallDrillConfig
+
+    path = _resolve_local_video(req.video_filename)
+    if path is None:
+        raise HTTPException(
+            status_code=404, detail=f"Video '{req.video_filename}' not found."
+        )
+    if req.away_ratio <= req.near_ratio:
+        raise HTTPException(status_code=422, detail="away_ratio must be above near_ratio.")
+    cfg = WallDrillConfig(
+        conf=req.conf,
+        debounce_sec=req.debounce_sec,
+        near_ratio=req.near_ratio,
+        away_ratio=req.away_ratio,
+        timeout_sec=req.timeout_sec,
+    )
+    if not Path(cfg.model_path).exists():
+        raise HTTPException(status_code=503, detail="Drill model best_5.pt is missing.")
+    return start_drill_job(
+        path,
+        DRILLS_DIR,
+        "/api/videos/drills",
+        cfg,
+        frame_stride=req.frame_stride,
+        max_duration=req.max_duration,
+        process_fn=process_wall_video,
+    )
+
+
+class ConeDrillRequest(BaseModel):
+    video_filename: str
+    drill: str = Field("cone_circuit", pattern="^(cone_circuit|cone_shuttle|cone_target)$")
+    target_laps: int = Field(8, ge=1, le=50)
+    frame_stride: int = Field(1, ge=1, le=10)
+    max_duration: float | None = Field(None, gt=0)
+
+
+@app.post("/api/drills/cone")
+def start_cone_drill(req: ConeDrillRequest):
+    """Cone drills: circuit (run + circle + back), shuttle (sprint + turn), pass at the cone."""
+    from app.services.drill_jobs import process_cone_video
+    from drills.cone_drill import ConeCircuitConfig, ConeShuttleConfig, ConeTargetConfig
+
+    path = _resolve_local_video(req.video_filename)
+    if path is None:
+        raise HTTPException(
+            status_code=404, detail=f"Video '{req.video_filename}' not found."
+        )
+    if req.drill == "cone_target":
+        cfg = ConeTargetConfig()
+    elif req.drill == "cone_shuttle":
+        cfg = ConeShuttleConfig(target_laps=req.target_laps)
+    else:
+        cfg = ConeCircuitConfig(target_laps=req.target_laps)
+    if not Path(cfg.model_path).exists():
+        raise HTTPException(status_code=503, detail="Drill model best_5.pt is missing.")
+    return start_drill_job(
+        path,
+        DRILLS_DIR,
+        "/api/videos/drills",
+        cfg,
+        frame_stride=req.frame_stride,
+        max_duration=req.max_duration,
+        process_fn=process_cone_video,
     )
 
 

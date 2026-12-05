@@ -137,3 +137,91 @@ def test_three_player_all_six_directions():
         "FAR -> LEFT",
     ]
     assert len(sm.counts) == 6 and sum(sm.counts.values()) == 6
+
+
+def test_debounce_is_time_based():
+    from drills.passing_drill import DrillConfig, debounce_for
+
+    cfg = DrillConfig(debounce_sec=0.4)
+    assert debounce_for(DrillConfig(), 60) == 12  # 0.2 s default
+    assert debounce_for(cfg, 60) == 24 and debounce_for(cfg, 25) == 10
+    assert debounce_for(cfg, 60, stride=2) == 12  # counts analysed frames
+    assert debounce_for(DrillConfig(debounce_sec=None, debounce_frames=4), 60) == 4
+
+
+def test_triangle_roles_from_positions_not_a_line():
+    from drills.passing_drill import Detection, TriangleZones
+
+    def p(cx, y2, conf=0.9, cls="player"):
+        return Detection(cls, conf, (cx - 20, y2 - 150, cx + 20, y2))
+
+    tri = TriangleZones()
+    # Middle player stands *lower* in the frame than the outer two: a FAR line
+    # would miss him, ordering does not.
+    left, mid, right = p(150, 380), p(450, 400), p(750, 380)
+    roles = tri.assign([right, left, mid], 900)
+    assert (roles[id(left)], roles[id(mid)], roles[id(right)]) == (LEFT, FAR, RIGHT)
+
+    # Duplicate box for the same person (player + player_with_ball) is one person.
+    dup = p(452, 400, 0.8, "player_with_ball")
+    roles = tri.assign([left, mid, dup, right], 900)
+    assert roles[id(dup)] == FAR and roles[id(right)] == RIGHT
+
+    # Only two visible: roles kept by nearest remembered spot.
+    roles = tri.assign([p(455, 400), p(745, 380)], 900)
+    assert sorted(roles.values()) == sorted([FAR, RIGHT])
+
+    # Before all three were ever seen: thirds of the frame.
+    fresh = TriangleZones()
+    assert list(fresh.assign([p(450, 300)], 900).values()) == [FAR]
+
+
+def test_ball_position_decides_possession_not_the_label():
+    from drills.passing_drill import BallPossession, Detection
+
+    cfg = DrillConfig(num_players=3, possession="ball", ball_near_ratio=1.2)
+    left = Detection("player_with_ball", 0.9, (100, 200, 140, 350))
+    mid = Detection("player_with_ball", 0.9, (430, 150, 460, 260))  # label on 2 people
+    zones = {id(left): LEFT, id(mid): FAR}
+    hold = BallPossession(cfg)
+    # Ball resting at LEFT's feet -> LEFT, despite FAR also being labelled.
+    assert hold([left, mid], zones, (125, 345), 0.0, 900) is left
+    assert hold([left, mid], zones, (125, 345), 0.1, 900) is left
+    # Ball rolling fast past FAR's feet -> nobody (in flight).
+    roll = BallPossession(cfg)
+    roll([left, mid], zones, (300, 260), 0.0, 900)
+    assert roll([left, mid], zones, (445, 258), 0.1, 900) is None
+    # Ball not seen: label used only if it points at one player.
+    assert BallPossession(cfg)([left, mid], zones, None, 0.0, 900) is None
+    assert BallPossession(cfg)([left], zones, None, 0.0, 900) is left
+
+
+def test_merged_possession_combines_ball_and_label():
+    from drills.passing_drill import BallPossession, Detection
+
+    cfg = DrillConfig(num_players=3)  # merged is the default
+    left = Detection("player", 0.9, (100, 200, 140, 350))  # model: no ball
+    mid = Detection("player_with_ball", 0.95, (430, 150, 460, 260))  # model: has ball
+    zones = {id(left): LEFT, id(mid): FAR}
+    # Ball resting at LEFT's feet outweighs the label on FAR.
+    assert BallPossession(cfg)([left, mid], zones, (125, 345), 0.0, 900) is left
+    # Ball not seen: the label decides.
+    assert BallPossession(cfg)([left, mid], zones, None, 0.0, 900) is mid
+    # Two players labelled about equally and no ball: too close to call.
+    twin = Detection("player_with_ball", 0.93, (100, 200, 140, 350))
+    zones2 = {id(twin): LEFT, id(mid): FAR}
+    assert BallPossession(cfg)([twin, mid], zones2, None, 0.0, 900) is None
+    # Ball rolling fast past FAR: nobody.
+    roll = BallPossession(cfg)
+    roll([left, mid], zones, (300, 260), 0.0, 900)
+    assert roll([left, mid], zones, (445, 258), 0.1, 900) is None
+
+
+def test_ball_in_front_of_player_is_not_at_feet():
+    from drills.passing_drill import BallPos, Detection, ball_at_feet_depth
+
+    cfg = DrillConfig(num_players=3)
+    far = Detection("player", 0.9, (100, 100, 140, 220))  # 120 px tall, feet at y=220
+    assert ball_at_feet_depth(far, BallPos(120, 215, 18), cfg)  # at the feet, normal size
+    assert not ball_at_feet_depth(far, BallPos(120, 280, 18), cfg)  # rolling in front (lower)
+    assert not ball_at_feet_depth(far, BallPos(120, 218, 30), cfg)  # too big = nearer camera

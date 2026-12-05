@@ -27,6 +27,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from app.services.match_analytics import pass_map
+
 REFERENCE_DIR = Path(__file__).resolve().parents[2] / "reference_logs"
 REGISTRY_FILE = "registry.json"
 SIDECAR_SUFFIX = ".reference.json"
@@ -417,6 +419,11 @@ class ReferenceLog:
         out = dict(base or {"calibrated": False, "teams": {}})
         out["events_source"] = "reference_log"
         out["reference_pair"] = self.pair_id
+        # Detected passes are ignored here and the log has no player IDs,
+        # so there is no player-to-player pass network.
+        out["pass_network"] = []
+        out["pass_network_nodes"] = []
+        out["pass_map"] = pass_map(evts)
         out["score"] = {"team_1": c["goals"][1], "team_2": c["goals"][2]}
         out["possession_percent"] = pct
         teams = {k: dict(v) for k, v in (out.get("teams") or {}).items()}

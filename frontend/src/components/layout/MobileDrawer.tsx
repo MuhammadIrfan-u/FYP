@@ -12,10 +12,10 @@ import {
   Settings,
   X,
   Sparkles,
-  ArrowLeftRight,
-  Triangle,
+  Dumbbell,
 } from 'lucide-react';
 import { useFootball } from '@/context/FootballContext';
+import { DRILLS, DRILL_GROUPS } from '@/lib/drillCatalog';
 import { PageId } from '@/types/football';
 
 export const MobileDrawer: React.FC = () => {
@@ -41,13 +41,19 @@ export const MobileDrawer: React.FC = () => {
 
   const sections: Array<{ title: string; items: typeof navItems }> = [
     { title: 'Main Navigation', items: navItems },
-    {
-      title: 'Passing Drills',
+    // Drills: each group's menu page, then its drills.
+    ...(['passing', 'cone'] as const).map((g) => ({
+      title: DRILL_GROUPS[g].title,
       items: [
-        { id: 'drill_two_player', label: '2-Player Passing', icon: ArrowLeftRight, badge: '2P' },
-        { id: 'drill_triangle', label: '3-Player Triangle', icon: Triangle, badge: '3P' },
+        { id: DRILL_GROUPS[g].page, label: `All ${DRILL_GROUPS[g].title.toLowerCase()}`, icon: Dumbbell },
+        ...DRILLS.filter((d) => d.group === g).map((d) => ({
+          id: d.page,
+          label: d.title,
+          icon: d.icon,
+          badge: d.badge,
+        })),
       ],
-    },
+    })),
   ];
 
   const handleNav = (id: PageId) => {

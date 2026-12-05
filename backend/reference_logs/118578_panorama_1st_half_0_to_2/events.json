@@ -1,0 +1,640 @@
+{
+  "version": 2,
+  "source": "manual",
+  "coordinate_system": "pitch_metres_origin_top_left",
+  "video": {
+    "filename": "merged_cam1_cam2_1c9fedb9.mp4",
+    "size_bytes": 46463565,
+    "duration_sec": 229.28,
+    "width": 2728,
+    "height": 720,
+    "fps": 25
+  },
+  "pitch": {
+    "length_m": 105,
+    "width_m": 68
+  },
+  "teams": {
+    "A": {
+      "id": 0,
+      "name": "Team A",
+      "color": "#38bdf8",
+      "attacking": {
+        "h1": "ltr",
+        "h2": "rtl"
+      }
+    },
+    "B": {
+      "id": 1,
+      "name": "Team B",
+      "color": "#fb7185",
+      "attacking": {
+        "h1": "rtl",
+        "h2": "ltr"
+      }
+    }
+  },
+  "positions_note": "Logged on the merged video; pitch metres come from its pitch calibration (approx.)",
+  "events": [
+    {
+      "type": "pass",
+      "timestamp": 1.104,
+      "team": 0,
+      "note": "",
+      "frame_index": 28,
+      "start": [
+        57.94,
+        2.51
+      ],
+      "end": [
+        49.24,
+        10.4
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 11.74
+    },
+    {
+      "type": "pass",
+      "timestamp": 3.897,
+      "team": 0,
+      "note": "",
+      "frame_index": 97,
+      "start": [
+        43.97,
+        8.05
+      ],
+      "end": [
+        37.34,
+        25.83
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 18.98
+    },
+    {
+      "type": "pass",
+      "timestamp": 8.192,
+      "team": 0,
+      "note": "",
+      "frame_index": 205,
+      "start": [
+        25.6,
+        44.89
+      ],
+      "end": [
+        50.89,
+        64.98
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 32.3
+    },
+    {
+      "type": "pass",
+      "timestamp": 18.826,
+      "team": 1,
+      "note": "",
+      "frame_index": 471,
+      "start": [
+        58.51,
+        67.8
+      ],
+      "end": [
+        55.96,
+        60.21
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 8.01
+    },
+    {
+      "type": "pass",
+      "timestamp": 19.632,
+      "team": 1,
+      "note": "",
+      "frame_index": 491,
+      "start": [
+        57.68,
+        62.37
+      ],
+      "end": [
+        54.94,
+        67.17
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 5.53
+    },
+    {
+      "type": "pass",
+      "timestamp": 21.948,
+      "team": 0,
+      "note": "",
+      "frame_index": 549,
+      "start": [
+        50.37,
+        64.95
+      ],
+      "end": [
+        57.62,
+        59.18
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 9.27
+    },
+    {
+      "type": "pass",
+      "timestamp": 26.445,
+      "team": 1,
+      "note": "",
+      "frame_index": 661,
+      "start": [
+        60.59,
+        36.61
+      ],
+      "end": [
+        61.21,
+        43.0
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 6.42
+    },
+    {
+      "type": "pass",
+      "timestamp": 29.737,
+      "team": 1,
+      "note": "",
+      "frame_index": 743,
+      "start": [
+        71.88,
+        30.17
+      ],
+      "end": [
+        69.12,
+        23.38
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 7.33
+    },
+    {
+      "type": "pass",
+      "timestamp": 35.832,
+      "team": 1,
+      "note": "",
+      "frame_index": 896,
+      "start": [
+        64.68,
+        6.33
+      ],
+      "end": [
+        70.5,
+        28.57
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 22.99
+    },
+    {
+      "type": "pass",
+      "timestamp": 39.152,
+      "team": 1,
+      "note": "",
+      "frame_index": 979,
+      "start": [
+        67.21,
+        25.0
+      ],
+      "end": [
+        62.15,
+        11.57
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 14.35
+    },
+    {
+      "type": "pass",
+      "timestamp": 42.849,
+      "team": 1,
+      "note": "",
+      "frame_index": 1071,
+      "start": [
+        55.97,
+        15.37
+      ],
+      "end": [
+        29.25,
+        9.82
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 27.29
+    },
+    {
+      "type": "pass",
+      "timestamp": 47.765,
+      "team": 1,
+      "note": "",
+      "frame_index": 1194,
+      "start": [
+        39.14,
+        -2
+      ],
+      "end": [
+        45.49,
+        6.32
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 10.47
+    },
+    {
+      "type": "pass",
+      "timestamp": 51.329,
+      "team": 1,
+      "note": "",
+      "frame_index": 1283,
+      "start": [
+        43.47,
+        -2
+      ],
+      "end": [
+        55.42,
+        12.01
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 18.41
+    },
+    {
+      "type": "pass",
+      "timestamp": 54.157,
+      "team": 1,
+      "note": "",
+      "frame_index": 1354,
+      "start": [
+        55.33,
+        10.18
+      ],
+      "end": [
+        54.82,
+        38.1
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 27.92
+    },
+    {
+      "type": "pass",
+      "timestamp": 56.998,
+      "team": 1,
+      "note": "",
+      "frame_index": 1425,
+      "start": [
+        53.13,
+        44.59
+      ],
+      "end": [
+        33.1,
+        64.72
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 28.4
+    },
+    {
+      "type": "pass",
+      "timestamp": 77.034,
+      "team": 0,
+      "note": "",
+      "frame_index": 1926,
+      "start": [
+        7.25,
+        64.91
+      ],
+      "end": [
+        28.91,
+        66.53
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 21.72
+    },
+    {
+      "type": "pass",
+      "timestamp": 91.264,
+      "team": 0,
+      "note": "",
+      "frame_index": 2282,
+      "start": [
+        34.01,
+        70
+      ],
+      "end": [
+        52.3,
+        65.36
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 18.87
+    },
+    {
+      "type": "pass",
+      "timestamp": 99.057,
+      "team": 1,
+      "note": "",
+      "frame_index": 2476,
+      "start": [
+        55.35,
+        52.21
+      ],
+      "end": [
+        67.15,
+        36.96
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 19.28
+    },
+    {
+      "type": "pass",
+      "timestamp": 110.64,
+      "team": 1,
+      "note": "",
+      "frame_index": 2766,
+      "start": [
+        47.89,
+        46.63
+      ],
+      "end": [
+        61.18,
+        44.47
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 13.46
+    },
+    {
+      "type": "pass",
+      "timestamp": 114.494,
+      "team": 1,
+      "note": "",
+      "frame_index": 2862,
+      "start": [
+        63.72,
+        48.21
+      ],
+      "end": [
+        70.18,
+        55.95
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 10.08
+    },
+    {
+      "type": "pass",
+      "timestamp": 117.341,
+      "team": 1,
+      "note": "",
+      "frame_index": 2934,
+      "start": [
+        69.6,
+        57.76
+      ],
+      "end": [
+        91.78,
+        25.71
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 38.98
+    },
+    {
+      "type": "pass",
+      "timestamp": 119.556,
+      "team": 1,
+      "note": "",
+      "frame_index": 2989,
+      "start": [
+        89.28,
+        29.38
+      ],
+      "end": [
+        78.42,
+        25.03
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 11.7
+    },
+    {
+      "type": "pass",
+      "timestamp": 125.316,
+      "team": 1,
+      "note": "",
+      "frame_index": 3133,
+      "start": [
+        76.16,
+        24.88
+      ],
+      "end": [
+        76.43,
+        45.13
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 20.25
+    },
+    {
+      "type": "pass",
+      "timestamp": 126.957,
+      "team": 1,
+      "note": "",
+      "frame_index": 3174,
+      "start": [
+        75.92,
+        47.41
+      ],
+      "end": [
+        66.35,
+        51.05
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 10.24
+    },
+    {
+      "type": "pass",
+      "timestamp": 131.416,
+      "team": 1,
+      "note": "",
+      "frame_index": 3285,
+      "start": [
+        47.88,
+        66.04
+      ],
+      "end": [
+        34.59,
+        68.36
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 13.49
+    },
+    {
+      "type": "pass",
+      "timestamp": 136.372,
+      "team": 0,
+      "note": "",
+      "frame_index": 3409,
+      "start": [
+        39.79,
+        70
+      ],
+      "end": [
+        39.63,
+        64.27
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 5.73
+    },
+    {
+      "type": "pass",
+      "timestamp": 138.82,
+      "team": 0,
+      "note": "",
+      "frame_index": 3470,
+      "start": [
+        44.6,
+        60.46
+      ],
+      "end": [
+        47.22,
+        51.17
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 9.65
+    },
+    {
+      "type": "pass",
+      "timestamp": 144.301,
+      "team": 1,
+      "note": "",
+      "frame_index": 3608,
+      "start": [
+        49.25,
+        53.04
+      ],
+      "end": [
+        49.27,
+        41.48
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 11.56
+    },
+    {
+      "type": "pass",
+      "timestamp": 147.494,
+      "team": 1,
+      "note": "",
+      "frame_index": 3687,
+      "start": [
+        46.84,
+        34.56
+      ],
+      "end": [
+        39.29,
+        6.06
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 29.48
+    },
+    {
+      "type": "pass",
+      "timestamp": 156.827,
+      "team": 1,
+      "note": "",
+      "frame_index": 3921,
+      "start": [
+        21.74,
+        19.68
+      ],
+      "end": [
+        10.57,
+        7.35
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 16.64
+    },
+    {
+      "type": "pass",
+      "timestamp": 205.956,
+      "team": 1,
+      "note": "",
+      "frame_index": 5149,
+      "start": [
+        -0.8,
+        67.17
+      ],
+      "end": [
+        2.69,
+        27.8
+      ],
+      "from_player": null,
+      "to_player": null,
+      "completed": true,
+      "distance_m": 39.52
+    },
+    {
+      "type": "goal",
+      "timestamp": 207.95,
+      "team": 1,
+      "note": "",
+      "frame_index": 5199,
+      "start": null,
+      "end": null,
+      "scorer": null,
+      "goal_side": "left"
+    }
+  ]
+}

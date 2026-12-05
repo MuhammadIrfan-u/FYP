@@ -8,7 +8,83 @@ export type PageId =
   | 'reports'
   | 'settings'
   | 'drill_two_player'
-  | 'drill_triangle';
+  | 'drill_triangle'
+  | 'drill_wall'
+  | 'drills_passing'
+  | 'drills_cone'
+  | 'drill_cone_circuit'
+  | 'drill_cone_shuttle'
+  | 'drill_cone_target';
+
+export type ConeDrillKind = 'cone_circuit' | 'cone_shuttle' | 'cone_target';
+
+export interface ConeLap {
+  number: number;
+  start_time: number;
+  lap_sec: number;
+  out_sec: number;
+  circle_sec: number;
+  back_sec: number;
+  circle_deg: number;
+  direction: 'clockwise' | 'anticlockwise' | 'none';
+  tightness: number | null;
+  ball_control: number | null;
+}
+
+export interface ConePass {
+  number: number;
+  kick_time: number;
+  hit: boolean;
+  miss_m: number | null;
+  side: 'left' | 'right' | 'short' | 'long' | null;
+  speed_mps: number | null;
+  distance_m: number | null;
+}
+
+export interface DrillRatingBlock {
+  rating: number;
+  parts: Record<string, number>;
+  verdict: string;
+}
+
+export interface ConeCircuitReport {
+  laps: number;
+  target_laps: number;
+  completed_target: boolean;
+  incomplete: number;
+  incomplete_times: number[];
+  lap_time: { avg_sec: number | null; fastest_sec: number | null; slowest_sec: number | null };
+  phases: { out_sec: number | null; circle_sec: number | null; back_sec: number | null };
+  fatigue_pct: number | null;
+  consistency_score: number | null;
+  directions: Record<string, number>;
+  avg_tightness: number | null;
+  ball_control_pct: number | null;
+  laps_per_min: number;
+  rating: DrillRatingBlock;
+}
+
+export interface ConeTargetReport {
+  passes: number;
+  hits: number;
+  misses: number;
+  accuracy_pct: number | null;
+  best_streak: number;
+  avg_miss_m: number | null;
+  miss_sides: Record<string, number>;
+  avg_speed_mps: number | null;
+  avg_distance_m: number | null;
+  passes_per_min: number;
+  rating: DrillRatingBlock;
+}
+
+export interface ConeDrillSummary {
+  drill: ConeDrillKind;
+  cone: { box: number[]; colour: string };
+  duration_sec: number;
+  passes: Array<ConeLap | ConePass>;
+  cone_report: ConeCircuitReport | ConeTargetReport;
+}
 
 export interface DrillPass {
   number: number;
@@ -18,6 +94,61 @@ export interface DrillPass {
   timestamp: number;
   travel_sec: number | null;
   hold_sec?: number | null;
+  ball_travel_sec?: number | null;
+}
+
+export interface WallRep {
+  number: number;
+  kick_time: number;
+  return_time: number;
+  return_sec: number;
+  hold_sec: number | null;
+  max_reach: number;
+  wall_side: string;
+}
+
+export interface WallReport {
+  reps: number;
+  misses: number;
+  miss_times: number[];
+  success_pct: number | null;
+  reps_per_min: number;
+  best_streak: number;
+  return: { avg_sec: number | null; fastest_sec: number | null; slowest_sec: number | null };
+  touch: { avg_hold_sec: number | null };
+  tempo: { avg_gap_sec: number | null; consistency_score: number | null };
+  timeline: { reps_per_minute: number[] };
+  wall_sides: Record<string, number>;
+  avg_reach: number | null;
+  rating: {
+    rating: number;
+    parts: Partial<Record<'accuracy' | 'return_speed' | 'first_touch' | 'rhythm', number>>;
+    verdict: string;
+  };
+}
+
+export interface WallDrillSummary {
+  drill: 'wall';
+  total_reps: number;
+  duration_sec: number;
+  passes: WallRep[];
+  wall_report: WallReport;
+  positions?: Record<string, DrillPosition>;
+}
+
+export interface DrillPlayerRating {
+  rating: number;
+  parts: Partial<Record<'release' | 'pass_speed' | 'stability' | 'involvement', number>>;
+  verdict: string;
+}
+
+export interface DrillPosition {
+  avg_x_pct: number;
+  avg_y_pct: number;
+  spread_pct: number;
+  drift_body_heights: number;
+  stability: number;
+  samples: number;
 }
 
 export interface DrillPlayerReport {
@@ -26,6 +157,7 @@ export interface DrillPlayerReport {
   share_pct: number;
   avg_hold_sec: number | null;
   time_on_ball_sec: number;
+  avg_ball_travel_sec?: number | null;
 }
 
 export interface DrillReport {
@@ -57,6 +189,15 @@ export interface DrillReport {
     least_used: string | null;
     balance_pct: number | null;
   };
+  ball_travel?: {
+    avg_sec: number | null;
+    fastest_sec: number | null;
+    slowest_sec: number | null;
+    measured_passes: number;
+    by_direction: Record<string, number | null>;
+  };
+  positions?: Record<string, DrillPosition>;
+  ratings?: Record<string, DrillPlayerRating>;
   triangle?: {
     full_rotations: number;
     clockwise_passes: number;
@@ -90,6 +231,9 @@ export interface DrillJob {
   video_url: string | null;
   csv_url: string | null;
   json_url: string | null;
+  heatmap_urls?: { ball?: string; players?: string };
+  /** Same video + same settings as an earlier run: results reused, not re-run. */
+  from_cache?: boolean;
 }
 
 export type DetectionClass =
@@ -541,6 +685,28 @@ export interface MatchStats {
   events: MatchAnalyticsEvent[];
   players: MatchPlayerStats[];
   pass_network: { from: number; to: number; count: number }[];
+  pass_network_nodes?: PassNetworkPlayer[];
+  pass_map?: PassMapEntry[];
+}
+
+export interface PassMapEntry {
+  id?: string;
+  type: 'pass' | 'interception';
+  timestamp: number;
+  team: number | null;
+  start: [number, number];
+  end: [number, number];
+  completed: boolean;
+  distance_m?: number | null;
+}
+
+export interface PassNetworkPlayer {
+  id: number;
+  team: number | null;
+  x: number;
+  y: number;
+  passes: number;
+  received: number;
 }
 
 export type VideoStatus = 'Uploading' | 'Processing' | 'Analysing' | 'Completed' | 'Failed' | 'Uploaded';

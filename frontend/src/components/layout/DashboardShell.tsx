@@ -14,6 +14,9 @@ import { MatchEventsView } from '@/components/pages/MatchEventsView';
 import { ReportsView } from '@/components/pages/ReportsView';
 import { SettingsView } from '@/components/pages/SettingsView';
 import { PassingDrillView } from '@/components/pages/PassingDrillView';
+import { WallDrillView } from '@/components/pages/WallDrillView';
+import { ConeDrillView } from '@/components/pages/ConeDrillView';
+import { DrillHubView } from '@/components/pages/DrillHubView';
 import { CheckCircle2 } from 'lucide-react';
 
 export const DashboardShell: React.FC = () => {
@@ -41,6 +44,18 @@ export const DashboardShell: React.FC = () => {
         return <PassingDrillView key="drill-2p" players={2} />;
       case 'drill_triangle':
         return <PassingDrillView key="drill-3p" players={3} />;
+      case 'drill_wall':
+        return <WallDrillView />;
+      case 'drills_passing':
+        return <DrillHubView key="hub-passing" group="passing" />;
+      case 'drills_cone':
+        return <DrillHubView key="hub-cone" group="cone" />;
+      case 'drill_cone_circuit':
+        return <ConeDrillView key="cone-circuit" kind="cone_circuit" />;
+      case 'drill_cone_shuttle':
+        return <ConeDrillView key="cone-shuttle" kind="cone_shuttle" />;
+      case 'drill_cone_target':
+        return <ConeDrillView key="cone-target" kind="cone_target" />;
       default:
         return <DashboardView />;
     }
