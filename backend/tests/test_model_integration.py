@@ -34,14 +34,26 @@ def _ball(x, y):
 # ---------------------------------------------------------------------------
 
 
-def test_improve_model_is_the_active_model():
-    assert model_config.MODEL_FILENAMES[0] == "improve_model_best.pt"
-    assert model_config.MODEL_FILENAMES[1:] == ("best_5.pt", "best_5.onnx")
-    assert model_config.ACTIVE_MODEL_FILENAME == "improve_model_best.pt"
+def test_playermodel_is_the_active_model():
+    assert model_config.MODEL_FILENAMES == (
+        "playermodel.pt",
+        "improve_model_best.pt",
+        "best_5.pt",
+        "best_5.onnx",
+    )
+    assert model_config.ACTIVE_MODEL_FILENAME == "playermodel.pt"
+
+
+def test_officials_split_by_colour_only_without_referee_classes():
+    assert not model_config.model_has_officials(
+        {0: "football", 1: "football goal", 2: "player"}
+    )
+    assert model_config.model_has_officials({0: "player", 1: "referee"})
+    assert "playermodel.pt" not in model_config.MODELS_WITH_OFFICIALS
 
 
 def test_inference_runs_at_the_active_models_size():
-    assert model_config.INFER_IMGSZ == 640  # improve_model_best.pt training size
+    assert model_config.INFER_IMGSZ == 640  # playermodel.pt training size
 
 
 def test_static_onnx_export_always_runs_at_its_export_size():
@@ -70,7 +82,7 @@ def test_imgsz_override_only_for_dynamic_models():
 def test_model_filename_env_override(tmp_path):
     env = {"YOLO_MODEL_FILENAME": "best_5.onnx"}
     assert model_config.model_filenames(env)[0] == "best_5.onnx"
-    assert len(set(model_config.model_filenames(env))) == 3  # no duplicates
+    assert len(set(model_config.model_filenames(env))) == 4  # no duplicates
     # Falls back to the next file on disk when the requested one is missing.
     (tmp_path / "best_5.pt").write_bytes(b"")
     assert model_config.resolve_model_filename(tmp_path, env) == "best_5.pt"
@@ -108,7 +120,9 @@ def test_class_counts_cover_both_models_classes():
     assert all(v == 0 for v in counts.values())
 
 
-@pytest.mark.parametrize("filename", ["best_5.pt", "improve_model_best.pt"])
+@pytest.mark.parametrize(
+    "filename", ["playermodel.pt", "best_5.pt", "improve_model_best.pt"]
+)
 def test_shipped_models_are_real_checkpoints(filename):
     """Guards the weights files: an earlier upload was a renamed training-run
     archive, which loads as nothing at all."""

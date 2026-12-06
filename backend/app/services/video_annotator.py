@@ -1426,6 +1426,13 @@ def run_chunked_annotation_worker(
                                 chunk_foul_counts.get(cls_name, 0) + 1
                             )
 
+                    if not passes_only:
+                        try:  # referees out before anything counts players
+                            tracker.separate_officials(
+                                frame, latest_parsed.get("detections", [])
+                            )
+                        except Exception as ref_err:  # noqa: BLE001
+                            logger.warning(f"Official split exception: {ref_err}")
                     try:
                         pass_event = pass_detector.process(
                             latest_parsed.get("detections", []),

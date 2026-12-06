@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from ultralytics import YOLO
 
 from app import model_config
-from app.services import analysis_cache, reference_events
+from app.services import analysis_cache, reference_events, team_possession
 from app.services.ball_tracker import BallTracker
 from app.services.drill_jobs import get_drill_job, start_drill_job
 from app.services.goal_landmarks import (
@@ -114,6 +114,10 @@ try:
     MODEL_LOADED = True
     MODEL_CLASSES = model.names
     print(f"Model successfully loaded! Detected classes: {MODEL_CLASSES}")
+    # No referee classes (e.g. playermodel.pt): officials are split off by kit colour.
+    team_possession.SPLIT_OFFICIALS_BY_COLOUR = not model_config.model_has_officials(
+        MODEL_CLASSES
+    )
 except Exception as e:  # noqa: BLE001
     print(f"Failed to load YOLO model: {e}")
     model = None
