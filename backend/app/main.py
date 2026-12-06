@@ -47,7 +47,8 @@ from app.services.team_possession import (
     get_or_create_session_tracker,
     reset_session_tracker,
 )
-from app.services.tiled_inference import detect_frame
+from app.services.player_plans import router as player_plans_router
+from app.services.tiled_inference import WIDE_ASPECT, detect_frame
 from app.services.video_annotator import (
     create_annotation_job,
     get_job_status,
@@ -93,6 +94,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Player training-plan RAG (backend/Rag_Plans)
+app.include_router(player_plans_router)
 
 # Serve uploaded videos
 app.mount("/api/videos", StaticFiles(directory=str(UPLOADS_DIR)), name="videos")

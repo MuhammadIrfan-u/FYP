@@ -12,3 +12,6 @@ imageio-ffmpeg>=0.5.0
 
 
 scipy>=1.11.0
+
+# Required by backend/Rag_Passes_Drill/config.py (RAG unit tests).
+python-dotenv>=1.0.0

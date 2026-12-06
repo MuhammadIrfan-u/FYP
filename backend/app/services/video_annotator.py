@@ -1288,6 +1288,14 @@ def run_chunked_annotation_worker(
 
         chunk_files: list[Path] = []
         frame_idx = 0
+        # Passes tab: progressive per-window coaching feedback (RAG + LLM).
+        # Created up front so cues generate in the background while chunks encode.
+        feedback_session = None
+        if passes_only:
+            from app.services.drill_feedback import create_feedback_session
+
+            feedback_session = create_feedback_session()
+
         chunk_idx = 0
 
         effective_infer_fps = max(0.5, min(float(infer_fps or 15.0), fps))
@@ -1770,6 +1778,20 @@ def run_chunked_annotation_worker(
                         )
                         JOBS[job_id]["current_chunk_processing"] = chunk_idx + 1
 
+                # Passes tab: publish the coaching timeline for the video so far.
+                # Cues are served from the session's cache, so this never waits
+                # on retrieval or on the LLM - playback keeps its head start.
+                if feedback_session is not None:
+                    try:
+                        partial_feedback = feedback_session.update(
+                            pass_detector.passes, chunk_end_sec
+                        )
+                        with JOBS_LOCK:
+                            if job_id in JOBS:
+                                JOBS[job_id]["drill_feedback"] = partial_feedback
+                    except Exception as fb_err:  # noqa: BLE001
+                        logger.warning(f"Partial drill feedback failed: {fb_err}")
+
                 logger.info(
                     f"Job {job_id}: Chunk {chunk_idx + 1}/{total_chunks} "
                     f"[{chunk_start_sec:.1f}s - {chunk_end_sec:.1f}s] ready for immediate playback!"
@@ -1791,8 +1813,30 @@ def run_chunked_annotation_worker(
             if not concat_ok and chunk_files[0].exists():
                 shutil.copy(chunk_files[0], full_video_file)
 
+        # Passes tab: finalise the coaching feedback - the whole-drill sentence
+        # (which needs complete stats) plus the full per-window timeline.
+        drill_feedback = None
+        if passes_only:
+            duration_analysed = frame_idx / fps if fps else 0.0
+            if feedback_session is not None:
+                try:
+                    drill_feedback = feedback_session.finish(
+                        pass_detector.passes, duration_analysed
+                    )
+                except Exception:
+                    logger.exception("Finalising passes-drill feedback failed")
+            else:
+                from app.services.drill_feedback import generate_drill_feedback
+
+                drill_feedback = generate_drill_feedback(
+                    pass_detector.passes, duration_analysed
+                )
+            if drill_feedback is not None:
+                _write_json(output_dir / "drill_feedback.json", drill_feedback)
+
         with JOBS_LOCK:
             if job_id in JOBS:
+                JOBS[job_id]["drill_feedback"] = drill_feedback
                 JOBS[job_id]["status"] = "completed"
                 JOBS[job_id]["progress_percent"] = 100.0
                 JOBS[job_id]["full_video_url"] = (
@@ -1891,6 +1935,8 @@ def create_annotation_job(
         "match_stats": None,
         "total_passes": 0,
         "passes_only": passes_only,
+        # Passes tab: 10-15 word RAG + Gemini feedback, set when the job completes.
+        "drill_feedback": None,
         # "reference_log": passes/goals/fouls/possession come from a hand-made log
         # registered for this exact camera pair; "detected" for everything else.
         "events_source": "reference_log" if reference is not None else "detected",

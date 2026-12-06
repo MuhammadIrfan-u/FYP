@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Film,
   FileVideo,
+  Lightbulb,
   Play,
   RefreshCw,
   Share2,
@@ -15,6 +16,7 @@ import { useFootball } from '@/context/FootballContext';
 import { MatchVideo } from '@/types/football';
 import {
   BackgroundAnnotationJob,
+  DrillFeedbackEntry,
   PassEvent,
   getBackgroundJobStatus,
 } from '@/lib/yoloApi';
@@ -45,6 +47,38 @@ function writeJobMap(map: Record<string, string>) {
   } catch {
     /* storage unavailable: the job just won't be remembered after a reload */
   }
+}
+
+/** Colour per weakness class emitted by drill_feedback.py. */
+const WEAKNESS_STYLE: Record<string, { bar: string; chip: string; text: string }> = {
+  tempo: { bar: '#F59E0B', chip: '#FEF3C7', text: '#92400E' },
+  weight: { bar: '#EA580C', chip: '#FFEDD5', text: '#9A3412' },
+  first_touch: { bar: '#7C3AED', chip: '#EDE9FE', text: '#5B21B6' },
+  distribution: { bar: '#2563EB', chip: '#DBEAFE', text: '#1E3A8A' },
+  progress: { bar: '#16A34A', chip: '#DCFCE7', text: '#166534' },
+  idle: { bar: '#9CA3AF', chip: '#F3F4F6', text: '#4B5563' },
+};
+
+const styleFor = (code: string) => WEAKNESS_STYLE[code] ?? WEAKNESS_STYLE.idle;
+
+const mmss = (sec: number) =>
+  `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+interface CueSegment {
+  start: number;
+  end: number;
+  entry: DrillFeedbackEntry;
+}
+
+/** Collapse consecutive windows that share a weakness into one row. */
+function toSegments(timeline: DrillFeedbackEntry[]): CueSegment[] {
+  const out: CueSegment[] = [];
+  for (const entry of timeline) {
+    const last = out[out.length - 1];
+    if (last && last.entry.weakness === entry.weakness) last.end = entry.end_sec;
+    else out.push({ start: entry.start_sec, end: entry.end_sec, entry });
+  }
+  return out;
 }
 
 /** Pass endpoints in pitch metres (calibrated) or the frame plane scaled to the pitch. */
@@ -212,6 +246,15 @@ export const PassesView: React.FC = () => {
     if (!playFull && chunkIdx + 1 < chunks.length) setChunkIdx(chunkIdx + 1);
   };
 
+  /* ---------- per-window coaching cues (RAG) ---------- */
+  const timeline = useMemo(
+    () => currentJob?.drill_feedback?.timeline ?? [],
+    [currentJob?.drill_feedback?.timeline],
+  );
+  const segments = useMemo(() => toSegments(timeline), [timeline]);
+  const activeCue =
+    timeline.find((e) => playTime >= e.start_sec && playTime < e.end_sec) ?? null;
+
   const passesSoFar = passes.filter((p) => p.end_time <= playTime).length;
   const calibrated = passes.some((p) => p.from_pitch);
 
@@ -353,6 +396,130 @@ export const PassesView: React.FC = () => {
               {currentJob?.status === 'completed' ? 'Total passes' : 'Passes so far'}
             </div>
             <div className="text-3xl font-black text-[#1D4ED8] leading-none">{currentJob?.total_passes ?? 0}</div>
+          </div>
+        </div>
+      )}
+
+      {currentJob?.status === 'completed' && currentJob.drill_feedback?.feedback && (
+        <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0] flex items-start gap-3">
+          <Lightbulb className="w-5 h-5 shrink-0 text-[#16A34A] mt-0.5" />
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-[#166534]">Coach feedback</div>
+            <p className="text-sm font-semibold text-[#14532D]">{currentJob.drill_feedback.feedback}</p>
+            {currentJob.drill_feedback.sources.length > 0 && (
+              <p className="text-[11px] text-[#4D7C0F] mt-1 break-words">
+                Based on: {currentJob.drill_feedback.sources.join(' · ')}
+              </p>
+            )}
+            {currentJob.drill_feedback.grounded === false &&
+              Number(currentJob.drill_feedback.stats?.total_passes ?? 0) > 0 && (
+                <p className="text-[11px] text-[#777777] mt-1">
+                  Generic cue: nothing in the knowledge base matched this drill closely enough.
+                </p>
+              )}
+          </div>
+        </div>
+      )}
+
+      {segments.length > 0 && (
+        <div className="p-4 rounded-2xl bg-white border border-[#E5E1D8] space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-[#242424]">
+              Coaching timeline
+              <span className="ml-2 font-normal text-[#777777]">
+                one cue every {currentJob?.drill_feedback?.window_sec ?? 5}s
+              </span>
+              {currentJob?.drill_feedback?.partial && (
+                <span className="ml-2 inline-flex items-center gap-1 font-normal text-[#2563EB]">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  analysing
+                </span>
+              )}
+            </div>
+            {typeof currentJob?.drill_feedback?.llm_calls === 'number' && (
+              <span className="text-[11px] font-mono text-[#999999] shrink-0">
+                {timeline.length} windows · {currentJob.drill_feedback.llm_calls} LLM calls
+              </span>
+            )}
+          </div>
+
+          <div className="flex h-3 w-full gap-[1px] rounded-full overflow-hidden">
+            {timeline.map((e) => (
+              <button
+                key={e.start_sec}
+                type="button"
+                title={`${mmss(e.start_sec)} · ${e.label}`}
+                onClick={() => seekTo(e.start_sec)}
+                className="flex-1 transition-opacity hover:opacity-100"
+                style={{
+                  backgroundColor: styleFor(e.weakness).bar,
+                  opacity: activeCue?.start_sec === e.start_sec ? 1 : 0.4,
+                }}
+              />
+            ))}
+          </div>
+
+          {activeCue && (
+            <div
+              className="flex items-start gap-3 p-3 rounded-xl"
+              style={{ backgroundColor: styleFor(activeCue.weakness).chip }}
+            >
+              <Lightbulb
+                className="w-4 h-4 shrink-0 mt-0.5"
+                style={{ color: styleFor(activeCue.weakness).bar }}
+              />
+              <div className="min-w-0">
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wide"
+                  style={{ color: styleFor(activeCue.weakness).text }}
+                >
+                  {mmss(activeCue.start_sec)}–{mmss(activeCue.end_sec)} · {activeCue.label}
+                  {activeCue.passes > 0 &&
+                    ` · ${activeCue.passes} pass${activeCue.passes === 1 ? '' : 'es'}`}
+                </div>
+                <p
+                  className="text-sm font-semibold"
+                  style={{ color: styleFor(activeCue.weakness).text }}
+                >
+                  {activeCue.feedback}
+                </p>
+                {!activeCue.grounded && (
+                  <p className="text-[11px] text-[#777777] mt-1">
+                    Generic cue: not grounded in the knowledge base.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+            {segments.map((seg) => {
+              const active = playTime >= seg.start && playTime < seg.end;
+              const st = styleFor(seg.entry.weakness);
+              return (
+                <button
+                  key={seg.start}
+                  type="button"
+                  onClick={() => seekTo(seg.start)}
+                  className={`w-full text-left flex items-start gap-2 px-2 py-1.5 rounded-lg transition-colors ${
+                    active ? 'bg-[#F5F3EE]' : 'hover:bg-[#FAFAF8]'
+                  }`}
+                >
+                  <span
+                    className="mt-[5px] w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: st.bar }}
+                  />
+                  <span className="font-mono text-[11px] text-[#777777] shrink-0 w-[74px]">
+                    {mmss(seg.start)}–{mmss(seg.end)}
+                  </span>
+                  <span className="min-w-0 text-xs text-[#242424]">
+                    <span className="font-semibold">{seg.entry.label}</span>
+                    {' — '}
+                    {seg.entry.feedback}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

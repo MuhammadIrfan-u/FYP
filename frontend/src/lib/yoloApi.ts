@@ -342,6 +342,43 @@ export interface PassEvent {
   to_pitch?: [number, number];
 }
 
+/** One coaching cue pinned to a window of the drill video. */
+export interface DrillFeedbackEntry {
+  start_sec: number;
+  end_sec: number;
+  /** Weakness class: "tempo" | "weight" | "first_touch" | "distribution" | "progress" | "idle". */
+  weakness: string;
+  /** Human-readable label for the weakness, e.g. "Passing tempo". */
+  label: string;
+  feedback: string;
+  /** False when the cue is a fixed fallback line rather than retrieved from the knowledge base. */
+  grounded: boolean;
+  /** Passes detected inside this window. */
+  passes: number;
+  sources: string[];
+}
+
+/** Short coaching feedback for a passes drill (backend/Rag_Passes_Drill/drill_feedback.py). */
+export interface DrillFeedback {
+  feedback: string;
+  stats: Record<string, string | number | null>;
+  /** Knowledge-base pages the feedback was grounded on, e.g. "file.pdf, p. 2". */
+  sources: string[];
+  /** Gemini model that produced it; null when no LLM call was needed (0 passes). */
+  model: string | null;
+  /** False when nothing cleared the retrieval similarity threshold. */
+  grounded?: boolean;
+  /** One cue per `window_sec` of video, in order. Empty when the drill had no passes. */
+  timeline?: DrillFeedbackEntry[];
+  window_sec?: number;
+  span_sec?: number;
+  /** LLM calls actually made: one per distinct weakness, not one per window. */
+  llm_calls?: number;
+  /** True while the video is still being analysed: more windows are coming, and
+   *  cues still showing `grounded: false` may be upgraded as generation lands. */
+  partial?: boolean;
+}
+
 export interface MatchLogUrls {
   players_csv: string;
   ball_csv: string;
@@ -388,6 +425,8 @@ export interface BackgroundAnnotationJob {
   total_passes?: number;
   /** Started from the Passes tab: no team classification or match analytics. */
   passes_only?: boolean;
+  /** Passes tab: whole-drill sentence plus a per-window cue timeline (RAG over passing-drill documents + Gemini). */
+  drill_feedback?: DrillFeedback | null;
   /** Foul model runs on this job (needs the model file and team tracking). */
   detect_fouls?: boolean;
   foul_class_confidences?: Record<string, number> | null;
