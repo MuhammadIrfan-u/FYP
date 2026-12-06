@@ -29,6 +29,9 @@ import {
   getBackgroundJobStatus,
 } from '@/lib/yoloApi';
 
+// sessions.video_path for videos kept only on the local backend (not in Storage)
+const BACKEND_PATH_PREFIX = 'backend:';
+
 interface AIChatMessage {
   id: string;
   sender: 'user' | 'coach';
@@ -44,6 +47,8 @@ export interface BackgroundSessionOptions {
   maxDuration?: number;
   /** Backend refuses to start without a saved landmark calibration (default true). */
   requireCalibration?: boolean;
+  /** Run the foul model alongside the main model (defaults to the context setting). */
+  detectFouls?: boolean;
 }
 
 interface FootballContextType {
@@ -84,6 +89,9 @@ interface FootballContextType {
   classConfidences: Record<string, number>;
   setClassConfidences: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   updateClassConfidence: (cls: string, val: number) => void;
+  /** Run the separate foul model (fouldetection.pt) during analysis. */
+  detectFouls: boolean;
+  setDetectFouls: (val: boolean) => void;
   activeBackgroundJob: BackgroundAnnotationJob | null;
   setActiveBackgroundJob: (job: BackgroundAnnotationJob | null) => void;
   analysisMode: 'live' | 'chunked';
@@ -211,8 +219,15 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     'football goal': 0.35,
     'football': 0.30,
     'player': 0.25,
-    'player with ball': 0.25,
+    // improve_model_best.pt officials (drawn, never counted as players).
+    'referee': 0.25,
+    'assistant_referee': 0.25,
+    // Foul model classes (sent with the same map; the backend splits it per model).
+    'foul': 0.35,
+    'fouling_player': 0.30,
+    'victim': 0.30,
   });
+  const [detectFouls, setDetectFouls] = useState<boolean>(true);
   const [activeBackgroundJob, setActiveBackgroundJob] = useState<BackgroundAnnotationJob | null>(null);
   const [analysisMode, setAnalysisMode] = useState<'live' | 'chunked'>('chunked');
   const [passesSessionId, setPassesSessionId] = useState<string | null>(null);
@@ -291,7 +306,12 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         dribbles: 0,
         sprints: sess.total_sprints ?? 0,
       },
-      videoPath: sess.video_path,
+      ...(sess.video_path?.startsWith(BACKEND_PATH_PREFIX)
+        ? {
+            savedFilename: sess.video_path.slice(BACKEND_PATH_PREFIX.length),
+            videoUrl: `http://127.0.0.1:8000/api/videos/${sess.video_path.slice(BACKEND_PATH_PREFIX.length)}`,
+          }
+        : { videoPath: sess.video_path }),
       userId: sess.user_id,
       rawDurationSeconds: sess.video_duration_seconds ?? undefined,
     };
@@ -401,27 +421,44 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setUploadProgress(65);
 
-      // 5. If user is logged in to Supabase, save to Supabase Storage and DB
+      // 5. If user is logged in to Supabase, save to Supabase Storage and DB.
+      // If Storage rejects the file (e.g. over the project's upload size limit),
+      // the session is still saved and points at the copy on the local backend.
       let storagePath: string | undefined = undefined;
       if (user) {
         const sanitizedFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-        storagePath = `${user.id}/${sessionId}/${sanitizedFileName}`;
-
+        const wantedPath = `${user.id}/${sessionId}/${sanitizedFileName}`;
+        let rowPath: string | undefined;
         try {
           const { error: uploadError } = await supabase.storage
             .from(STORAGE_BUCKET_NAME)
-            .upload(storagePath, file, { cacheControl: '3600', upsert: false });
-
+            .upload(wantedPath, file, { cacheControl: '3600', upsert: false });
           if (!uploadError) {
-            await supabase.from('sessions').insert({
+            storagePath = wantedPath;
+            rowPath = wantedPath;
+          } else {
+            console.warn('Supabase Storage upload failed:', uploadError.message);
+            if (backendSavedName) rowPath = `${BACKEND_PATH_PREFIX}${backendSavedName}`;
+            showToast(
+              backendSavedName
+                ? `Cloud storage refused the file (${uploadError.message}); using the local backend copy.`
+                : `Cloud storage refused the file: ${uploadError.message}`
+            );
+          }
+          if (rowPath) {
+            const { error: rowError } = await supabase.from('sessions').insert({
               id: sessionId,
               user_id: user.id,
               title: sessionTitle,
-              video_path: storagePath,
-              original_file_name: file.name,
+              video_path: rowPath,
+              original_file_name: backendSavedName || file.name,
               video_duration_seconds: durationSec,
               status: 'uploaded',
             });
+            if (rowError) {
+              console.warn('Saving the session failed:', rowError.message);
+              showToast(`Session not saved: ${rowError.message}`);
+            }
           }
         } catch (sbErr) {
           console.warn('Supabase session persistence notice:', sbErr);
@@ -620,6 +657,7 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         inferFps: options?.inferFps ?? 15.0,
         maxDuration: options?.maxDuration,
         requireCalibration: options?.requireCalibration ?? true,
+        detectFouls: options?.detectFouls ?? detectFouls,
       });
 
       if (res && res.success) {
@@ -823,6 +861,8 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         analysisMode,
         setAnalysisMode,
         startBackgroundSession,
+        detectFouls,
+        setDetectFouls,
         passesSessionId,
         setPassesSessionId,
         passesAutoStart,

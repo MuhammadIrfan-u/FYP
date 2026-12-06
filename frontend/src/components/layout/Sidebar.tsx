@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   UploadCloud,
@@ -13,7 +13,11 @@ import {
   Settings,
   Sparkles,
   ChevronRight,
+  ChevronDown,
+  Dumbbell,
+  ArrowLeftRight as PassIcon,
 } from 'lucide-react';
+import { DRILLS, DRILL_GROUPS, DRILL_PAGES, type DrillGroup } from '@/lib/drillCatalog';
 import { useFootball } from '@/context/FootballContext';
 import { PageId } from '@/types/football';
 
@@ -38,6 +42,21 @@ export const Sidebar: React.FC = () => {
     { id: 'reports', label: 'Reports', icon: FileText },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
+
+  const sections: Array<{ title: string; items: NavItem[] }> = [
+    { title: 'Main Navigation', items: navItems },
+  ];
+
+  // Drills menu: "Drills" opens two options (passing / cone); each opens its drill list.
+  const inDrills = DRILL_PAGES.includes(activePage);
+  const activeGroup: DrillGroup | null = inDrills
+    ? (DRILLS.find((d) => d.page === activePage)?.group ??
+      (activePage === 'drills_cone' ? 'cone' : 'passing'))
+    : null;
+  const [drillsOpen, setDrillsOpen] = useState(inDrills);
+  useEffect(() => {
+    if (inDrills) setDrillsOpen(true);
+  }, [inDrills]);
 
   const handleNavClick = (pageId: PageId) => {
     setActivePage(pageId);
@@ -83,10 +102,12 @@ export const Sidebar: React.FC = () => {
 
         {/* Navigation List */}
         <nav className="p-3 space-y-1 overflow-y-auto max-h-[calc(100vh-250px)]">
+          {sections.map((section) => (
+          <div key={section.title} className="space-y-1 pb-2">
           <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[#858585]">
-            Main Navigation
+            {section.title}
           </div>
-          {navItems.map((item) => {
+          {section.items.map((item) => {
             const Icon = item.icon;
             const isActive = activePage === item.id;
 
@@ -124,6 +145,76 @@ export const Sidebar: React.FC = () => {
               </button>
             );
           })}
+          </div>
+          ))}
+          <div className="space-y-1 pb-2">
+            <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[#858585]">
+              Training
+            </div>
+            <button
+              onClick={() => setDrillsOpen((o) => !o)}
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-medium text-xs transition-all duration-150 group ${
+                inDrills ? 'text-[#242424] font-semibold bg-[#EEEBE3]' : 'text-[#858585] hover:bg-[#EEEBE3] hover:text-[#242424]'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <Dumbbell className="w-4 h-4 text-[#555555] group-hover:text-[#242424]" />
+                Drills
+              </span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${drillsOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {drillsOpen && (
+              <div className="ml-4 pl-2 border-l border-[#E8E3D8] space-y-1">
+                {(['passing', 'cone'] as const).map((g) => {
+                  const group = DRILL_GROUPS[g];
+                  const GroupIcon = g === 'passing' ? PassIcon : DRILLS.find((d) => d.group === 'cone')!.icon;
+                  const groupActive = activeGroup === g;
+                  return (
+                    <div key={g} className="space-y-1">
+                      <button
+                        onClick={() => handleNavClick(group.page)}
+                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all ${
+                          activePage === group.page
+                            ? 'bg-[#262626] text-white font-semibold'
+                            : groupActive
+                              ? 'text-[#242424] font-semibold hover:bg-[#EEEBE3]'
+                              : 'text-[#858585] hover:bg-[#EEEBE3] hover:text-[#242424]'
+                        }`}
+                      >
+                        <GroupIcon className="w-3.5 h-3.5" />
+                        {group.title}
+                      </button>
+                      {groupActive && (
+                        <div className="ml-3 space-y-0.5">
+                          {DRILLS.filter((d) => d.group === g).map((d) => {
+                            const Icon = d.icon;
+                            const on = activePage === d.page;
+                            return (
+                              <button
+                                key={d.page}
+                                onClick={() => handleNavClick(d.page)}
+                                className={`w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] transition-all ${
+                                  on ? 'bg-[#262626] text-white font-semibold' : 'text-[#858585] hover:bg-[#EEEBE3] hover:text-[#242424]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2">
+                                  <Icon className="w-3.5 h-3.5" />
+                                  {d.title}
+                                </span>
+                                <span className={`text-[9px] font-bold px-1 rounded ${on ? 'bg-white/20' : 'bg-[#EEEBE3] text-[#404040]'}`}>
+                                  {d.badge}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </nav>
       </div>
 

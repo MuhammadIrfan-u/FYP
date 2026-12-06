@@ -7,7 +7,235 @@ export type PageId =
   | 'sync_training'
   | 'events'
   | 'reports'
-  | 'settings';
+  | 'settings'
+  | 'drill_two_player'
+  | 'drill_triangle'
+  | 'drill_wall'
+  | 'drills_passing'
+  | 'drills_cone'
+  | 'drill_cone_circuit'
+  | 'drill_cone_shuttle'
+  | 'drill_cone_target';
+
+export type ConeDrillKind = 'cone_circuit' | 'cone_shuttle' | 'cone_target';
+
+export interface ConeLap {
+  number: number;
+  start_time: number;
+  lap_sec: number;
+  out_sec: number;
+  circle_sec: number;
+  back_sec: number;
+  circle_deg: number;
+  direction: 'clockwise' | 'anticlockwise' | 'none';
+  tightness: number | null;
+  ball_control: number | null;
+}
+
+export interface ConePass {
+  number: number;
+  kick_time: number;
+  hit: boolean;
+  miss_m: number | null;
+  side: 'left' | 'right' | 'short' | 'long' | null;
+  speed_mps: number | null;
+  distance_m: number | null;
+}
+
+export interface DrillRatingBlock {
+  rating: number;
+  parts: Record<string, number>;
+  verdict: string;
+}
+
+export interface ConeCircuitReport {
+  laps: number;
+  target_laps: number;
+  completed_target: boolean;
+  incomplete: number;
+  incomplete_times: number[];
+  lap_time: { avg_sec: number | null; fastest_sec: number | null; slowest_sec: number | null };
+  phases: { out_sec: number | null; circle_sec: number | null; back_sec: number | null };
+  fatigue_pct: number | null;
+  consistency_score: number | null;
+  directions: Record<string, number>;
+  avg_tightness: number | null;
+  ball_control_pct: number | null;
+  laps_per_min: number;
+  rating: DrillRatingBlock;
+}
+
+export interface ConeTargetReport {
+  passes: number;
+  hits: number;
+  misses: number;
+  accuracy_pct: number | null;
+  best_streak: number;
+  avg_miss_m: number | null;
+  miss_sides: Record<string, number>;
+  avg_speed_mps: number | null;
+  avg_distance_m: number | null;
+  passes_per_min: number;
+  rating: DrillRatingBlock;
+}
+
+export interface ConeDrillSummary {
+  drill: ConeDrillKind;
+  cone: { box: number[]; colour: string };
+  duration_sec: number;
+  passes: Array<ConeLap | ConePass>;
+  cone_report: ConeCircuitReport | ConeTargetReport;
+}
+
+export interface DrillPass {
+  number: number;
+  src: string;
+  dst: string;
+  direction: string;
+  timestamp: number;
+  travel_sec: number | null;
+  hold_sec?: number | null;
+  ball_travel_sec?: number | null;
+}
+
+export interface WallRep {
+  number: number;
+  kick_time: number;
+  return_time: number;
+  return_sec: number;
+  hold_sec: number | null;
+  max_reach: number;
+  wall_side: string;
+}
+
+export interface WallReport {
+  reps: number;
+  misses: number;
+  miss_times: number[];
+  success_pct: number | null;
+  reps_per_min: number;
+  best_streak: number;
+  return: { avg_sec: number | null; fastest_sec: number | null; slowest_sec: number | null };
+  touch: { avg_hold_sec: number | null };
+  tempo: { avg_gap_sec: number | null; consistency_score: number | null };
+  timeline: { reps_per_minute: number[] };
+  wall_sides: Record<string, number>;
+  avg_reach: number | null;
+  rating: {
+    rating: number;
+    parts: Partial<Record<'accuracy' | 'return_speed' | 'first_touch' | 'rhythm', number>>;
+    verdict: string;
+  };
+}
+
+export interface WallDrillSummary {
+  drill: 'wall';
+  total_reps: number;
+  duration_sec: number;
+  passes: WallRep[];
+  wall_report: WallReport;
+  positions?: Record<string, DrillPosition>;
+}
+
+export interface DrillPlayerRating {
+  rating: number;
+  parts: Partial<Record<'release' | 'pass_speed' | 'stability' | 'involvement', number>>;
+  verdict: string;
+}
+
+export interface DrillPosition {
+  avg_x_pct: number;
+  avg_y_pct: number;
+  spread_pct: number;
+  drift_body_heights: number;
+  stability: number;
+  samples: number;
+}
+
+export interface DrillPlayerReport {
+  passes_made: number;
+  passes_received: number;
+  share_pct: number;
+  avg_hold_sec: number | null;
+  time_on_ball_sec: number;
+  avg_ball_travel_sec?: number | null;
+}
+
+export interface DrillReport {
+  players: Record<string, DrillPlayerReport>;
+  tempo: {
+    passes_per_min: number;
+    avg_gap_sec: number | null;
+    fastest_gap_sec: number | null;
+    slowest_gap_sec: number | null;
+    consistency_score: number | null;
+  };
+  rallies: {
+    count: number;
+    longest: number;
+    avg_length: number | null;
+    lengths: number[];
+    breakdowns: number;
+    breakdown_times: number[];
+  };
+  timeline: {
+    passes_per_minute: number[];
+    first_half_passes: number;
+    second_half_passes: number;
+    trend_pct: number | null;
+  };
+  balance: {
+    by_direction: Record<string, number>;
+    most_used: string | null;
+    least_used: string | null;
+    balance_pct: number | null;
+  };
+  ball_travel?: {
+    avg_sec: number | null;
+    fastest_sec: number | null;
+    slowest_sec: number | null;
+    measured_passes: number;
+    by_direction: Record<string, number | null>;
+  };
+  positions?: Record<string, DrillPosition>;
+  ratings?: Record<string, DrillPlayerRating>;
+  triangle?: {
+    full_rotations: number;
+    clockwise_passes: number;
+    anticlockwise_passes: number;
+    far_involvement_pct: number;
+  };
+}
+
+export interface DrillSummary {
+  players: number;
+  total_passes: number;
+  counts: Record<string, number>;
+  avg_travel_sec: number | null;
+  fastest_travel_sec?: number | null;
+  duration_sec: number;
+  frames_processed: number;
+  passes: DrillPass[];
+  report?: DrillReport;
+}
+
+export interface DrillJob {
+  job_id: string;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  players: number;
+  video_filename: string;
+  progress: number | null;
+  frames_processed: number;
+  passes: DrillPass[];
+  summary: DrillSummary | null;
+  error: string | null;
+  video_url: string | null;
+  csv_url: string | null;
+  json_url: string | null;
+  heatmap_urls?: { ball?: string; players?: string };
+  /** Same video + same settings as an earlier run: results reused, not re-run. */
+  from_cache?: boolean;
+}
 
 export type DetectionClass =
   | 'player'
@@ -18,7 +246,15 @@ export type DetectionClass =
   | 'goal'
   | 'referee'
   | 'ai'
+  // Foul model (fouldetection.pt), drawn alongside the main detections.
+  | 'foul'
+  | 'fouling_player'
+  | 'victim'
   | string;
+
+/** Classes produced by the separate foul model. */
+export const FOUL_CLASSES = ['foul', 'fouling_player', 'victim'] as const;
+export type FoulClass = (typeof FOUL_CLASSES)[number];
 
 export interface DetectionBox {
   id: string;
@@ -108,6 +344,145 @@ export interface PossessionState {
   total_losses: number;
   total_passes: number;
   teams_ready: boolean;
+  /** Goal confirmed on this frame (from marked landmarks, or detected goal boxes). */
+  goal_event?: GoalEvent | null;
+  score?: TeamScore;
+  /** True whenever goal detection runs (with or without marked landmarks). */
+  goals_enabled?: boolean;
+  goal_detection_mode?: GoalDetectionMode;
+  /** How many goals the user marked (0 = automatic mode). */
+  goals_marked?: number;
+  /** Foul confirmed on this frame by the foul model. */
+  foul_event?: FoulEvent | null;
+  /** Fouls committed per team so far. */
+  fouls?: TeamScore;
+  /** True once the foul model has run for this session. */
+  fouls_enabled?: boolean;
+}
+
+/** Foul from backend/app/services/foul_detection.py. */
+export interface FoulEvent {
+  id: string;
+  type: 'foul';
+  /** Video time the foul was first seen. */
+  timestamp: number | null;
+  confirmed_at: number | null;
+  frame_index: number | null;
+  /** Team that committed the foul. */
+  team: number | null;
+  fouling_player: number | null;
+  victim_player: number | null;
+  victim_team: number | null;
+  confidence: number;
+  /** Foul box [x, y, w, h] in percent of the frame. */
+  box: number[];
+  samples?: number;
+  description: string;
+}
+
+export interface FoulSummary {
+  enabled: boolean;
+  /** Fouls committed per team. */
+  fouls: TeamScore;
+  total_fouls: number;
+  unattributed_fouls: number;
+  /** One-sample foul detections discarded as flicker. */
+  flicker_rejections?: number;
+  events: FoulEvent[];
+}
+
+/** "landmarks" = user-marked goals; "auto" = the model's "football goal" boxes. */
+export type GoalDetectionMode = 'landmarks' | 'auto' | 'off';
+
+/* ---------- Goal landmarks & goal detection ---------- */
+
+export type GoalPointId =
+  | 'post_left_bottom'
+  | 'post_right_bottom'
+  | 'post_right_top'
+  | 'post_left_top';
+
+export interface TeamScore {
+  team_1: number;
+  team_2: number;
+}
+
+/** One marked goal mouth; points are [x, y] in percent of the frame. */
+export interface GoalLandmarkGoal {
+  id: string;
+  side: 'left' | 'right' | null;
+  label: string;
+  points: Record<GoalPointId, [number, number]>;
+}
+
+/** A saved landmark set (pitch homography or goals) of some video, reusable on others. */
+export interface CalibrationPreset {
+  video_filename: string;
+  image_width: number | null;
+  image_height: number | null;
+  /** Landmarks (homography) or goals placed. */
+  count: number;
+  /** Unix seconds. */
+  modified: number;
+}
+
+/** A camera pair recognised by file hash, with a hand-made event log. */
+export interface ReferencePairInfo {
+  id: string;
+  /** How the pair was merged last time (its saved landmarks belong to that layout). */
+  layout: { overlap_ratio: number; offset_y_ratio: number; output_height?: number | null } | null;
+  has_homography: boolean;
+  has_goals: boolean;
+}
+
+export interface GoalLandmarksData {
+  success: boolean;
+  video_filename: string;
+  image_width: number;
+  image_height: number;
+  goals: GoalLandmarkGoal[];
+}
+
+/** Goal from backend/app/services/goal_detection.py. */
+export interface GoalEvent {
+  id: string;
+  type: 'goal';
+  /** Video time the ball first entered the goal. */
+  timestamp: number | null;
+  confirmed_at: number | null;
+  frame_index: number | null;
+  team: number | null;
+  scorer: number | null;
+  attribution: 'last_carrier' | 'unknown';
+  goal_id: string;
+  goal_label: string;
+  goal_side: 'left' | 'right' | null;
+  detection_mode?: 'landmarks' | 'auto';
+  /** Detected goal box [x, y, w, h] in percent (auto mode only). */
+  goal_box?: number[] | null;
+  /** Half of the screen the goal is on. */
+  screen_side?: 'left' | 'right';
+  confirmation: 'dwell' | 'hidden_in_net';
+  inside_samples: number;
+  inside_sec: number;
+  confidence: number;
+  score: TeamScore;
+  description: string;
+}
+
+export interface GoalSummary {
+  enabled: boolean;
+  goal_detection_mode?: GoalDetectionMode;
+  goals_marked?: number;
+  goal_mouths: GoalLandmarkGoal[];
+  score: TeamScore;
+  total_goals: number;
+  unattributed_goals: number;
+  saves: number;
+  over_bar: number;
+  /** Ball inside the goal on screen but in front of it (rejected). */
+  in_front_rejections: number;
+  goals: GoalEvent[];
 }
 
 /** Cumulative possession for a whole clip / session / background job. */
@@ -125,6 +500,8 @@ export interface PossessionSummary {
   current_carrier: PossessionCarrier | null;
   teams_ready: boolean;
   active_tracks: number;
+  goals?: GoalSummary;
+  fouls?: FoulSummary;
 }
 
 /* ---------- Pitch calibration (homography view) ---------- */
@@ -143,6 +520,9 @@ export interface PlacedLandmark {
   id: string;
   x: number;
   y: number;
+  /** Custom pitch position (metres) — set for "bend points" dragged off a projected line. */
+  pitch_x?: number;
+  pitch_y?: number;
 }
 
 export interface CalibrationQuality {
@@ -171,12 +551,14 @@ export interface CalibrationResult {
   quality: CalibrationQuality;
   /** Projected pitch markings, polylines of [x%, y%] in frame coordinates. */
   overlay_lines: [number, number][][];
+  /** The same polylines in pitch metres, point for point (used to bend lines by drag). */
+  overlay_lines_pitch?: [number, number][][];
   warnings: string[];
 }
 
 /* ---------- Pitch-space match analytics ---------- */
 
-export type MatchEventType = 'pass' | 'interception' | 'tackle' | 'goal' | 'out';
+export type MatchEventType = 'pass' | 'interception' | 'tackle' | 'goal' | 'out' | 'foul';
 
 export interface MatchAnalyticsEvent {
   id: string;
@@ -192,6 +574,12 @@ export interface MatchAnalyticsEvent {
   goal_side?: 'left' | 'right';
   restart?: 'throw_in' | 'corner' | 'goal_kick';
   score?: { team_1: number; team_2: number };
+  /** Foul events: who fouled whom (track ids) and the fouled player's team. */
+  fouling_player?: number | null;
+  victim_player?: number | null;
+  victim_team?: number | null;
+  confidence?: number;
+  fouls?: { team_1: number; team_2: number };
   start?: [number, number];
   end?: [number, number];
   description: string;
@@ -209,6 +597,8 @@ export interface MatchTeamStats {
   tackles: number;
   turnovers: number;
   goals: number;
+  /** Fouls committed by the team. */
+  fouls?: number;
   distance_km: number;
   mean_x_m: number | null;
   shape: TeamShape | null;
@@ -264,6 +654,8 @@ export interface MatchPlayerStats {
   turnovers: number;
   possession_sec: number;
   goals: number;
+  fouls_committed?: number;
+  fouls_suffered?: number;
 }
 
 export interface MatchStats {
@@ -284,9 +676,38 @@ export interface MatchStats {
   };
   event_counts: Partial<Record<MatchEventType, number>>;
   goals: MatchAnalyticsEvent[];
+  fouls?: {
+    team_1: number;
+    team_2: number;
+    total: number;
+    unattributed: number;
+    events: MatchAnalyticsEvent[];
+  };
   events: MatchAnalyticsEvent[];
   players: MatchPlayerStats[];
   pass_network: { from: number; to: number; count: number }[];
+  pass_network_nodes?: PassNetworkPlayer[];
+  pass_map?: PassMapEntry[];
+}
+
+export interface PassMapEntry {
+  id?: string;
+  type: 'pass' | 'interception';
+  timestamp: number;
+  team: number | null;
+  start: [number, number];
+  end: [number, number];
+  completed: boolean;
+  distance_m?: number | null;
+}
+
+export interface PassNetworkPlayer {
+  id: number;
+  team: number | null;
+  x: number;
+  y: number;
+  passes: number;
+  received: number;
 }
 
 export type VideoStatus = 'Uploading' | 'Processing' | 'Analysing' | 'Completed' | 'Failed' | 'Uploaded';
@@ -312,7 +733,8 @@ export interface MatchVideo {
     player?: number;
     football?: number;
     'football goal'?: number;
-    'player with ball'?: number;
+    referee?: number;
+    assistant_referee?: number;
     [key: string]: number | undefined;
   };
   modelConfidence: number;
@@ -356,7 +778,7 @@ export interface PlayerStats {
 export interface MatchEvent {
   id: string;
   time: string;
-  type: 'Pass' | 'Dribble' | 'Shot' | 'Sprint' | 'Goal' | 'Interception';
+  type: 'Pass' | 'Dribble' | 'Shot' | 'Sprint' | 'Goal' | 'Interception' | 'Foul';
   playerNumber: number;
   playerName: string;
   team: string;
@@ -486,6 +908,8 @@ export interface MergeJob {
   trim_start_a: number;
   trim_start_b: number;
   trim_to_overlap: boolean;
+  /** Registered pair id when the merged sources matched by hash. */
+  reference_pair?: string | null;
   merged_filename: string;
   relative_url: string | null;
   merged_video_url: string | null;
@@ -505,6 +929,8 @@ export interface SyncTrainingResult {
   sync_method: 'first_loudest_clap' | 'clap_transient' | 'cross_correlation' | 'default';
   confidence: number;
   message: string;
+  /** Set when both files match a registered pair (events come from its log). */
+  reference_pair?: ReferencePairInfo | null;
   /** True when the two detected claps disagreed with the audio and were re-anchored. */
   clap_corrected?: boolean;
   alignment?: {

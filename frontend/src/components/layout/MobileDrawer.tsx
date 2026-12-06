@@ -13,8 +13,10 @@ import {
   Settings,
   X,
   Sparkles,
+  Dumbbell,
 } from 'lucide-react';
 import { useFootball } from '@/context/FootballContext';
+import { DRILLS, DRILL_GROUPS } from '@/lib/drillCatalog';
 import { PageId } from '@/types/football';
 
 export const MobileDrawer: React.FC = () => {
@@ -37,6 +39,23 @@ export const MobileDrawer: React.FC = () => {
     { id: 'events', label: 'Match Events', icon: Activity },
     { id: 'reports', label: 'Reports', icon: FileText },
     { id: 'settings', label: 'Settings', icon: Settings },
+  ];
+
+  const sections: Array<{ title: string; items: typeof navItems }> = [
+    { title: 'Main Navigation', items: navItems },
+    // Drills: each group's menu page, then its drills.
+    ...(['passing', 'cone'] as const).map((g) => ({
+      title: DRILL_GROUPS[g].title,
+      items: [
+        { id: DRILL_GROUPS[g].page, label: `All ${DRILL_GROUPS[g].title.toLowerCase()}`, icon: Dumbbell },
+        ...DRILLS.filter((d) => d.group === g).map((d) => ({
+          id: d.page,
+          label: d.title,
+          icon: d.icon,
+          badge: d.badge,
+        })),
+      ],
+    })),
   ];
 
   const handleNav = (id: PageId) => {
@@ -80,7 +99,12 @@ export const MobileDrawer: React.FC = () => {
 
           {/* Navigation Items */}
           <nav className="mt-4 space-y-1">
-            {navItems.map((item) => {
+            {sections.map((section) => (
+            <div key={section.title} className="space-y-1 pb-2">
+            <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[#858585]">
+              {section.title}
+            </div>
+            {section.items.map((item) => {
               const Icon = item.icon;
               const isActive = activePage === item.id;
               return (
@@ -105,6 +129,8 @@ export const MobileDrawer: React.FC = () => {
                 </button>
               );
             })}
+            </div>
+            ))}
           </nav>
         </div>
 
