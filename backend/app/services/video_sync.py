@@ -308,7 +308,9 @@ def correlate_onsets(
     return scores, center, hop_ms
 
 
-def _score_at(scores: np.ndarray, center: int, offset_sec: float, hop_ms: float) -> float:
+def _score_at(
+    scores: np.ndarray, center: int, offset_sec: float, hop_ms: float
+) -> float:
     """Best correlation score within +-20ms of a candidate offset."""
     if len(scores) == 0:
         return 0.0
@@ -366,7 +368,9 @@ def align_audio_offset(
     result["audio_score"] = round(audio_score, 4)
 
     clap_score = (
-        _score_at(scores, center, clap_offset, hop_ms) if clap_offset is not None else 0.0
+        _score_at(scores, center, clap_offset, hop_ms)
+        if clap_offset is not None
+        else 0.0
     )
     result["clap_score"] = round(clap_score, 4)
 
@@ -380,7 +384,11 @@ def align_audio_offset(
                 score=round(clap_score, 4),
             )
         else:
-            result.update(offset=audio_offset, method="audio_correlation", score=round(audio_score, 4))
+            result.update(
+                offset=audio_offset,
+                method="audio_correlation",
+                score=round(audio_score, 4),
+            )
         return result
 
     # The clap pairing only stands if the audio agrees it explains both tracks.
@@ -617,8 +625,16 @@ def build_merge_plan(
     trim_start_b: float = 0.0,
     trim_to_overlap: bool = True,
     target_height: int | None = 1080,
+    overlap_ratio: float = 0.0,
+    offset_y_ratio: float = 0.0,
 ) -> dict[str, Any]:
     """Works out the merged geometry and timeline for a side-by-side composite.
+
+    ``overlap_ratio`` (0..0.9, fraction of Camera 2's pane width) is how far Camera 2
+    was dragged over Camera 1: both cameras see that strip, so it is kept only once.
+    The seam sits in the middle of the overlap (Camera 1 keeps its left half, Camera
+    2 its right half). ``offset_y_ratio`` (-0.5..0.5 of the height) shifts Camera 2
+    vertically to line the two views up.
 
     Both panes are scaled to one shared height and each pane keeps its own source
     aspect ratio (no stretching, no letterboxing).
@@ -645,6 +661,14 @@ def build_merge_plan(
 
     pane_w_a = _even(w_a * (height / float(h_a)), minimum=120)
     pane_w_b = _even(w_b * (height / float(h_b)), minimum=120)
+
+    # Overlap (dragged Camera 2 over Camera 1): crop it out once, seam in the middle.
+    ov = max(0.0, min(0.9, float(overlap_ratio or 0.0)))
+    overlap_px = min(_even(pane_w_b * ov, minimum=0), min(pane_w_a, pane_w_b) - 120)
+    overlap_px = max(0, overlap_px)
+    crop_a = _even(overlap_px / 2.0, minimum=0)  # removed from Camera 1's right edge
+    crop_b = overlap_px - crop_a  # removed from Camera 2's left edge
+    dy = round(max(-0.5, min(0.5, float(offset_y_ratio or 0.0))) * height)
 
     fps = min(info_a["fps"] or 30.0, info_b["fps"] or 30.0)
     fps = round(max(10.0, min(60.0, fps)), 3)
@@ -675,7 +699,11 @@ def build_merge_plan(
         "height": height,
         "pane_width_a": pane_w_a,
         "pane_width_b": pane_w_b,
-        "output_width": pane_w_a + pane_w_b,
+        "overlap_px": overlap_px,
+        "crop_right_a": crop_a,
+        "crop_left_b": crop_b,
+        "offset_y_px": dy,
+        "output_width": pane_w_a + pane_w_b - overlap_px,
         "output_height": height,
         "fps": fps,
         "start_delay_a": delay_a,
@@ -706,6 +734,35 @@ def _pane_filter(
     if tail_pad > 0.01:
         chain += f",tpad=stop_duration={tail_pad:.3f}:stop_mode=add:color=black"
     return f"{chain}[{label}]"
+
+
+def _join_panes(plan: dict[str, Any]) -> list[str]:
+    """Filters that join [v0] (Camera 1) and [v1] (Camera 2) into [vout].
+
+    Without overlap/offset this is a plain hstack. With an overlap each pane loses
+    its half of the shared strip; a vertical offset moves Camera 2 up/down on a
+    canvas of the output size (uncovered rows stay black).
+    """
+    ca = int(plan.get("crop_right_a", 0))
+    cb = int(plan.get("crop_left_b", 0))
+    dy = int(plan.get("offset_y_px", 0))
+    h = int(plan["height"])
+    wa = int(plan["pane_width_a"]) - ca
+    wb = int(plan["pane_width_b"]) - cb
+    out = []
+    a, b = "[v0]", "[v1]"
+    if ca:
+        out.append(f"[v0]crop={wa}:{h}:0:0[v0c]")
+        a = "[v0c]"
+    if cb:
+        out.append(f"[v1]crop={wb}:{h}:{cb}:0[v1c]")
+        b = "[v1c]"
+    if dy == 0:
+        out.append(f"{a}{b}hstack=inputs=2[vout]")
+    else:
+        out.append(f"{a}pad={wa + wb}:{h}:0:0:black[base]")
+        out.append(f"[base]{b}overlay=x={wa}:y={dy}:eof_action=pass[vout]")
+    return out
 
 
 def build_merge_command(
@@ -742,8 +799,8 @@ def build_merge_command(
             plan["tail_pad_b"],
             "v1",
         ),
-        "[v0][v1]hstack=inputs=2[vout]",
     ]
+    filters += _join_panes(plan)
 
     # Audio: delay each track onto the shared timeline, then mix whatever exists.
     has_a = bool(plan["video_a"]["has_audio"])
@@ -825,6 +882,8 @@ def merge_side_by_side_video(
     target_height: int | None = 1080,
     max_duration: float | None = None,
     progress_cb: Any = None,
+    overlap_ratio: float = 0.0,
+    offset_y_ratio: float = 0.0,
 ) -> dict[str, Any]:
     """Merges two clap-synchronized feeds into one horizontal side-by-side MP4.
 
@@ -849,6 +908,8 @@ def merge_side_by_side_video(
         trim_start_b=trim_start_b,
         trim_to_overlap=trim_to_overlap,
         target_height=target_height,
+        overlap_ratio=overlap_ratio,
+        offset_y_ratio=offset_y_ratio,
     )
     total_duration = plan["master_duration"]
     if max_duration and max_duration > 0:
@@ -1002,6 +1063,8 @@ def _run_merge_worker(
     trim_to_overlap: bool,
     target_height: int | None,
     relative_url: str,
+    overlap_ratio: float = 0.0,
+    offset_y_ratio: float = 0.0,
 ) -> None:
     def on_progress(percent: float, seconds: float) -> None:
         _update_merge_job(
@@ -1022,6 +1085,8 @@ def _run_merge_worker(
         trim_to_overlap=trim_to_overlap,
         target_height=target_height,
         progress_cb=on_progress,
+        overlap_ratio=overlap_ratio,
+        offset_y_ratio=offset_y_ratio,
     )
 
     if not result.get("success"):
@@ -1061,6 +1126,8 @@ def create_merge_job(
     trim_start_b: float = 0.0,
     trim_to_overlap: bool = True,
     target_height: int | None = 1080,
+    overlap_ratio: float = 0.0,
+    offset_y_ratio: float = 0.0,
 ) -> dict[str, Any]:
     """Starts a background side-by-side merge and returns the initial job record."""
     job_id = f"merge_{uuid.uuid4().hex[:10]}"
@@ -1073,6 +1140,8 @@ def create_merge_job(
         trim_start_b=trim_start_b,
         trim_to_overlap=trim_to_overlap,
         target_height=target_height,
+        overlap_ratio=overlap_ratio,
+        offset_y_ratio=offset_y_ratio,
     )
 
     job: dict[str, Any] = {
@@ -1093,6 +1162,8 @@ def create_merge_job(
         "trim_start_a": plan["trim_start_a"],
         "trim_start_b": plan["trim_start_b"],
         "trim_to_overlap": plan["trim_to_overlap"],
+        "overlap_px": plan["overlap_px"],
+        "offset_y_px": plan["offset_y_px"],
         "merged_filename": output_path.name,
         "relative_url": None,
         "merged_video_url": None,
@@ -1117,6 +1188,8 @@ def create_merge_job(
             "trim_to_overlap": trim_to_overlap,
             "target_height": target_height,
             "relative_url": relative_url,
+            "overlap_ratio": overlap_ratio,
+            "offset_y_ratio": offset_y_ratio,
         },
         daemon=True,
     ).start()

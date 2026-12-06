@@ -123,6 +123,63 @@ def test_calibration_save_load_and_scale(tmp_path):
     assert m.overlay_lines_pct()  # projected pitch markings for the UI preview
 
 
+def test_overlay_lines_pitch_matches_pixels_point_for_point():
+    m = build_mapper_from_landmarks(_scale_points(EIGHT), IMG_W, IMG_H)
+    pct, metres = m.overlay_lines()
+    assert len(pct) == len(metres) and all(
+        len(a) == len(b) for a, b in zip(pct, metres, strict=True)
+    )
+    # 10 px/m camera: x% of 1050 px == metres * 10.
+    for (xp, yp), (mx, my) in zip(pct[0], metres[0], strict=True):
+        assert abs(xp / 100 * IMG_W - mx * 10) < 0.1
+        assert abs(yp / 100 * IMG_H - my * 10) < 0.1
+
+
+def _bend(pid, pitch_xy, img_xy):
+    return {
+        "id": pid,
+        "x": img_xy[0],
+        "y": img_xy[1],
+        "pitch_x": pitch_xy[0],
+        "pitch_y": pitch_xy[1],
+    }
+
+
+def test_dragging_a_line_bends_the_mapping_through_the_drop_point():
+    # Camera bends the far touchline down in the middle (y grows by up to 30 px).
+    base = _scale_points(EIGHT)
+    m0 = build_mapper_from_landmarks(base, IMG_W, IMG_H)
+    straight = m0.pitch_to_image([[30.0, 0.0]])[0]
+    # User drags the projected far touchline at x=30 m down by 25 px.
+    bent = [*base, _bend("bend_a", (30.0, 0.0), (straight[0], straight[1] + 25))]
+    m1 = build_mapper_from_landmarks(bent, IMG_W, IMG_H)
+    assert m1.use_tps
+    np.testing.assert_allclose(
+        m1.pitch_to_image([[30.0, 0.0]])[0], straight + [0, 25], atol=0.5
+    )
+    # The bend survives save/load (custom pitch point kept) and maps both ways.
+    d = m1.to_dict()
+    assert any(p["id"] == "bend_a" and p["pitch"] == [30.0, 0.0] for p in d["points"])
+    m2 = PitchMapper.from_dict(d)
+    np.testing.assert_allclose(
+        m2.image_to_pitch([straight + [0, 25]])[0], [30.0, 0.0], atol=0.1
+    )
+    # Far from the bend the mapping is (almost) unchanged.
+    np.testing.assert_allclose(
+        m1.image_to_pitch([[800, 500]]), m0.image_to_pitch([[800, 500]]), atol=0.5
+    )
+
+
+def test_bend_on_an_existing_landmark_spot_does_not_crash():
+    base = _scale_points(EIGHT)
+    pts = [
+        *base,
+        _bend("bend_b", (52.5, 34.0), (527, 343)),
+    ]  # same pitch spot as centre
+    m = build_mapper_from_landmarks(pts, IMG_W, IMG_H)
+    assert np.isfinite(m.pitch_to_image([[52.5, 34.0]])).all()
+
+
 # ---------------------------------------------------------------------------
 # Tiled inference
 # ---------------------------------------------------------------------------
@@ -134,7 +191,7 @@ def test_tile_windows_cover_wide_frame_with_overlap():
     assert wins[0][0] == 0 and wins[-1][1] == 4096
     for (a0, a1), (b0, _b1) in itertools.pairwise(wins):
         assert b0 < a1  # overlapping
-    assert tile_windows(1280, 720) == [(0, 1280)]
+    assert tile_windows(640, 480) == [(0, 640)]  # fits in one tile
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +278,10 @@ def test_completed_pass_and_possession(tmp_path):
     assert s["teams"]["team_1"]["pass_accuracy"] == 100.0
     assert s["possession_percent"]["team_1"] == 100.0
     assert s["pass_network"] == [{"from": 1, "to": 2, "count": 1}]
+    nodes = {n["id"]: n for n in s["pass_network_nodes"]}
+    assert set(nodes) == {1, 2}
+    assert nodes[1]["passes"] == 1 and nodes[2]["received"] == 1
+    assert all(0 <= n["x"] <= 105 and 0 <= n["y"] <= 68 for n in nodes.values())
     a.close()
     players_csv = (tmp_path / "players_log.csv").read_text().splitlines()
     ball_csv = (tmp_path / "ball_log.csv").read_text().splitlines()
@@ -259,22 +320,63 @@ def test_carrier_flicker_and_short_reid_are_not_passes():
     assert a.summary()["event_counts"].get("pass") is None
 
 
-def test_goal_detected_and_credited_to_attacking_team():
+def _run_with_goal(a, frames, goal_at, goal_event, dt=0.2):
+    """Like ``_run`` but passes the landmark goal event on sample ``goal_at``."""
+    for i, dets in enumerate(frames):
+        a.process(
+            dets,
+            i * dt,
+            i,
+            IMG_W,
+            IMG_H,
+            goal_event=goal_event if i == goal_at else None,
+        )
+
+
+LANDMARK_GOAL = {"type": "goal", "goal_side": "right", "goal_id": "goal_r", "team": 1}
+
+
+def test_landmark_goal_credited_to_attacking_team():
     a = MatchAnalytics(_mapper())
     # Team 1 lives on the left (mean x ~32), team 2 on the right (~80) -> team 2
-    # defends the right goal. #2 (team 1) dribbles in and shoots into the right goal.
+    # defends the right goal. #2 (team 1) dribbles in and shoots into the right goal;
+    # the goal-landmark detector confirms it once the ball is in the net.
     frames = [_frame((45.3, 40)) for _ in range(6)]
     frames += [_frame((100.3, 34), moves={2: (100.0, 34)}) for _ in range(3)]
     frames += [_frame((106.0, 34.5), moves={2: (100.0, 34)}) for _ in range(3)]
-    _run(a, frames)
+    _run_with_goal(a, frames, goal_at=10, goal_event=LANDMARK_GOAL)
     s = a.summary()
     assert s["score"] == {"team_1": 1, "team_2": 0}
     goal = s["goals"][0]
     assert goal["scorer"] == 2 and goal["team"] == 1 and goal["own_goal"] is False
-    assert goal["goal_side"] == "right"
-    # Cooldown: still in the net next samples -> no second goal
+    assert goal["goal_side"] == "right" and goal["goal_id"] == "goal_r"
+    # Ball still in the net afterwards: no goal kick, no second goal.
     _run(a, [_frame((106.0, 34.5))] * 3)
-    assert a.summary()["score"]["team_1"] == 1
+    s = a.summary()
+    assert s["score"]["team_1"] == 1
+    assert not [e for e in s["events"] if e["type"] == "out"]
+
+
+def test_ball_in_net_without_landmark_goal_is_not_a_goal():
+    """Goals come only from the goal landmarks; the homography alone never scores."""
+    a = MatchAnalytics(_mapper())
+    frames = [_frame((45.3, 40)) for _ in range(6)]
+    frames += [_frame((106.0, 34.5), moves={2: (100.0, 34)}) for _ in range(5)]
+    _run(a, frames)
+    s = a.summary()
+    assert s["score"] == {"team_1": 0, "team_2": 0}
+    assert not [e for e in s["events"] if e["type"] == "out"]
+
+
+def test_landmark_goal_own_goal():
+    a = MatchAnalytics(_mapper())
+    # #12 (team 2, defends the right goal) has the ball and it goes into the right goal.
+    frames = [_frame((80.3, 40)) for _ in range(6)]
+    frames += [_frame((106.0, 34.5)) for _ in range(2)]
+    _run_with_goal(a, frames, goal_at=7, goal_event=LANDMARK_GOAL)
+    goal = a.summary()["goals"][0]
+    assert goal["own_goal"] is True
+    assert goal["team"] == 1  # credited to the attacking team
 
 
 def test_ball_wide_of_post_is_out_not_goal():
@@ -458,6 +560,12 @@ def test_worker_writes_match_logs_with_fake_detector(tmp_path, sample_video_path
     ):
         assert (tmp_path / name).exists(), name
     assert len((tmp_path / "players_log.csv").read_text().splitlines()) > 1
+    # Calibrated runs count passes once: job total == match stats completed passes.
+    team_passes = sum(
+        t.get("passes_completed", 0) for t in job["match_stats"]["teams"].values()
+    )
+    assert job["total_passes"] == team_passes
+    assert job["total_passes"] == sum(c["passes"] for c in job["chunks"])
 
 
 def test_background_annotate_requires_calibration(
@@ -469,3 +577,41 @@ def test_background_annotate_requires_calibration(
         data={"video_filename": "nocal.mp4", "require_calibration": "true"},
     )
     assert res.status_code == 409
+
+
+def test_pass_map_keeps_passes_with_positions_only():
+    from app.services.match_analytics import pass_map
+
+    events = [
+        {
+            "id": "a",
+            "type": "pass",
+            "timestamp": 3.0,
+            "team": 1,
+            "start": [10, 20],
+            "end": [30, 25],
+        },
+        {
+            "id": "b",
+            "type": "interception",
+            "timestamp": 9.5,
+            "team": 2,
+            "start": [40, 30],
+            "end": [50, 10],
+        },
+        {
+            "id": "c",
+            "type": "pass",
+            "timestamp": 12.0,
+            "team": 1,
+            "start": [1, 1],
+            "end": [2, 2],
+            "completed": False,
+        },
+        {"id": "d", "type": "pass", "timestamp": 15.0, "team": 1},  # no positions
+        {"id": "e", "type": "foul", "timestamp": 4.0, "start": [5, 5], "end": [5, 5]},
+    ]
+    out = pass_map(events)
+    assert [p["id"] for p in out] == ["a", "b", "c"]
+    assert out[0]["completed"] and not out[1]["completed"] and not out[2]["completed"]
+    assert out[1]["timestamp"] == 9.5 and out[0]["end"] == [30.0, 25.0]

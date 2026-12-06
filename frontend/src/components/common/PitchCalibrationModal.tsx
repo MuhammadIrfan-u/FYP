@@ -25,6 +25,7 @@ import {
   getSavedHomography,
   videoFrameUrl,
 } from '@/lib/yoloApi';
+import { LandmarkPresetPicker } from '@/components/common/LandmarkPresetPicker';
 
 interface PitchCalibrationModalProps {
   video: MatchVideo;
@@ -42,6 +43,9 @@ const GROUP_LABELS: Record<string, string> = {
 };
 
 const DRAG_MIME = 'application/x-pitch-landmark';
+
+/** Bend points are custom correspondences created by dragging a projected line. */
+const isBend = (id: string) => id.startsWith('bend_');
 
 /** Mini top-down pitch with the landmark positions (helps users find each point). */
 const PitchDiagram: React.FC<{
@@ -115,6 +119,9 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  /** Last computed lines, kept (faded) while points move so lines can still be grabbed. */
+  const [preview, setPreview] = useState<CalibrationResult | null>(null);
+  const [recomputeQueued, setRecomputeQueued] = useState(false);
 
   const imgRef = useRef<HTMLImageElement>(null);
   const savedLoaded = useRef(false);
@@ -142,25 +149,52 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
     };
   }, [pitchLength, pitchWidth]);
 
+  /** Places a saved calibration's points on this frame (rescaled to its size). */
+  const applySaved = useCallback(
+    (saved: CalibrationResult, frame: { w: number; h: number }) => {
+      const c = saved.calibration;
+      const sx = frame.w / c.image_width;
+      const sy = frame.h / c.image_height;
+      const restored: Record<string, PlacedLandmark> = {};
+      c.points.forEach((p) => {
+        restored[p.id] = { id: p.id, x: p.image[0] * sx, y: p.image[1] * sy };
+        if (isBend(p.id)) {
+          restored[p.id].pitch_x = p.pitch[0];
+          restored[p.id].pitch_y = p.pitch[1];
+        }
+      });
+      setPlaced(restored);
+      setPitchLength(c.pitch_length);
+      setPitchWidth(c.pitch_width);
+    },
+    []
+  );
+
   // Restore a saved calibration once the frame size is known.
   useEffect(() => {
     if (!natural || savedLoaded.current) return;
     savedLoaded.current = true;
     getSavedHomography(videoFilename).then((saved) => {
       if (!saved) return;
-      const c = saved.calibration;
-      const sx = natural.w / c.image_width;
-      const sy = natural.h / c.image_height;
-      const restored: Record<string, PlacedLandmark> = {};
-      c.points.forEach((p) => {
-        restored[p.id] = { id: p.id, x: p.image[0] * sx, y: p.image[1] * sy };
-      });
-      setPlaced(restored);
-      setPitchLength(c.pitch_length);
-      setPitchWidth(c.pitch_width);
+      applySaved(saved, natural);
       setResult(saved);
+      setPreview(saved);
     });
-  }, [natural, videoFilename]);
+  }, [natural, videoFilename, applySaved]);
+
+  // Reuse another video's landmarks: place them, then refit for this video.
+  const loadPreset = async (otherVideo: string) => {
+    if (!natural) return;
+    const saved = await getSavedHomography(otherVideo);
+    if (!saved) {
+      setError(`No saved landmarks for ${otherVideo}.`);
+      return;
+    }
+    applySaved(saved, natural);
+    setPreview(null);
+    invalidate();
+    setRecomputeQueued(true);
+  };
 
   const placedCount = Object.keys(placed).length;
   const grouped = useMemo(() => {
@@ -192,7 +226,8 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
   );
 
   const place = (id: string, pos: { x: number; y: number }) => {
-    setPlaced((prev) => ({ ...prev, [id]: { id, x: pos.x, y: pos.y } }));
+    // Keep a bend point's pitch position; only its image position moves.
+    setPlaced((prev) => ({ ...prev, [id]: { ...prev[id], id, x: pos.x, y: pos.y } }));
     invalidate();
   };
 
@@ -244,7 +279,44 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
     if (pos) place(draggingId, pos);
   };
   const endMarkerDrag = () => {
-    if (draggingId) setTimeout(() => setDraggingId(null), 0);
+    if (!draggingId) return;
+    // Bending a line refits straight away so the curve follows the drag.
+    if (isBend(draggingId)) setRecomputeQueued(true);
+    setTimeout(() => setDraggingId(null), 0);
+  };
+
+  // Grab a projected pitch line: add a bend point at that pitch spot and drag it.
+  const startLineDrag = (lineIdx: number) => (e: React.PointerEvent) => {
+    const lines = preview?.overlay_lines;
+    const linesM = preview?.overlay_lines_pitch;
+    if (!lines || !linesM || !linesM[lineIdx] || !natural || armed) return;
+    const pos = toFramePx(e.clientX, e.clientY);
+    if (!pos) return;
+    e.stopPropagation();
+    e.preventDefault();
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    const px = (pos.x / natural.w) * 100;
+    const py = (pos.y / natural.h) * 100;
+    let best = 0;
+    let bestD = Infinity;
+    lines[lineIdx].forEach(([x, y], j) => {
+      const d = (x - px) ** 2 + (y - py) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = j;
+      }
+    });
+    const [mx, my] = linesM[lineIdx][best];
+    const id = `bend_${Date.now().toString(36)}`;
+    setPlaced((prev) => ({ ...prev, [id]: { id, x: pos.x, y: pos.y, pitch_x: mx, pitch_y: my } }));
+    invalidate();
+    setDraggingId(id);
+  };
+
+  const removeBends = () => {
+    setPlaced((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !isBend(id))));
+    invalidate();
+    setRecomputeQueued(true);
   };
 
   const reloadFrame = () => {
@@ -268,9 +340,13 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
           id: p.id,
           x: Math.round(p.x * 10) / 10,
           y: Math.round(p.y * 10) / 10,
+          ...(p.pitch_x != null && p.pitch_y != null
+            ? { pitch_x: p.pitch_x, pitch_y: p.pitch_y }
+            : {}),
         })),
       });
       setResult(res);
+      setPreview(res);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Calibration failed');
       setResult(null);
@@ -279,6 +355,16 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
     }
   };
 
+  // Refit once a bend drag ends (runs after `placed` has the final position).
+  useEffect(() => {
+    if (!recomputeQueued || draggingId) return;
+    setRecomputeQueued(false);
+    if (Object.keys(placed).length >= minPoints) void handleCompute();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recomputeQueued, draggingId, placed]);
+
+  const bendCount = Object.keys(placed).filter(isBend).length;
+  const shownLines = result ?? preview;
   const markerSize = Math.max(14, 18 / Math.sqrt(zoom));
   const qualityTone =
     result?.quality.loo_rmse_m == null
@@ -339,6 +425,12 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
               >
                 <RefreshCw className="w-3.5 h-3.5" /> Load frame
               </button>
+              <LandmarkPresetPicker
+                kind="homography"
+                currentVideo={videoFilename}
+                onPick={loadPreset}
+                disabled={!natural || busy}
+              />
               <div className="flex items-center gap-1 ml-auto">
                 <button
                   onClick={() => setZoom((z) => Math.max(1, +(z - 0.5).toFixed(1)))}
@@ -395,24 +487,42 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
                   className={`block w-full h-auto ${armed ? 'cursor-crosshair' : ''}`}
                 />
 
-                {/* Projected pitch markings (after computing) */}
-                {result && (
+                {/* Projected pitch markings (after computing). Drag a line to tilt/bend it. */}
+                {shownLines && (
                   <svg
                     className="absolute inset-0 w-full h-full pointer-events-none"
                     viewBox="0 0 100 100"
                     preserveAspectRatio="none"
                   >
-                    {result.overlay_lines.map((line, i) => (
-                      <polyline
-                        key={i}
-                        points={line.map(([x, y]) => `${x},${y}`).join(' ')}
-                        fill="none"
-                        stroke="#FACC15"
-                        strokeWidth={1.5}
-                        vectorEffect="non-scaling-stroke"
-                        opacity={0.9}
-                      />
-                    ))}
+                    {shownLines.overlay_lines.map((line, i) => {
+                      const pts = line.map(([x, y]) => `${x},${y}`).join(' ');
+                      return (
+                        <g key={i}>
+                          <polyline
+                            points={pts}
+                            fill="none"
+                            stroke="#FACC15"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
+                            opacity={result ? 0.9 : 0.35}
+                          />
+                          {shownLines.overlay_lines_pitch && !armed && (
+                            <polyline
+                              points={pts}
+                              fill="none"
+                              stroke="transparent"
+                              strokeWidth={14}
+                              vectorEffect="non-scaling-stroke"
+                              className="cursor-grab"
+                              style={{ pointerEvents: draggingId ? 'none' : 'stroke' }}
+                              onPointerDown={startLineDrag(i)}
+                            >
+                              <title>Drag to bend this line onto the pitch marking</title>
+                            </polyline>
+                          )}
+                        </g>
+                      );
+                    })}
                   </svg>
                 )}
 
@@ -420,6 +530,8 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
                 {natural &&
                   Object.values(placed).map((p) => {
                     const hi = hovered === p.id || draggingId === p.id;
+                    const bend = isBend(p.id);
+                    const name = bend ? 'Line bend point' : labelOf[p.id] ?? p.id;
                     return (
                       <div
                         key={p.id}
@@ -438,17 +550,24 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
                             e.preventDefault();
                             removePoint(p.id);
                           }}
-                          title={`${labelOf[p.id] ?? p.id} — drag to adjust, right-click to remove`}
+                          title={`${name} — drag to adjust, right-click to remove`}
                           className={`rounded-full border-2 cursor-move touch-none ${
-                            hi ? 'border-[#FACC15] bg-[#FACC15]/40' : 'border-white bg-[#16A34A]/60'
+                            hi
+                              ? 'border-[#FACC15] bg-[#FACC15]/40'
+                              : bend
+                              ? 'border-white bg-[#0891B2]/70'
+                              : 'border-white bg-[#16A34A]/60'
                           }`}
-                          style={{ width: markerSize, height: markerSize }}
+                          style={{
+                            width: bend ? markerSize * 0.75 : markerSize,
+                            height: bend ? markerSize * 0.75 : markerSize,
+                          }}
                         >
                           <div className="w-1 h-1 rounded-full bg-white mx-auto mt-[calc(50%-2px)]" />
                         </div>
                         {hi && (
                           <div className="absolute left-1/2 -translate-x-1/2 mt-1 whitespace-nowrap px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px]">
-                            {labelOf[p.id] ?? p.id}
+                            {name}
                           </div>
                         )}
                       </div>
@@ -525,10 +644,19 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
               <span className="font-bold text-[#242424]">
                 Landmarks placed: <span className="font-mono">{placedCount}</span>
               </span>
+              {bendCount > 0 && (
+                <button
+                  onClick={removeBends}
+                  className="flex items-center gap-1 text-[#858585] hover:text-[#0891B2] cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" /> Remove {bendCount} bend{bendCount === 1 ? '' : 's'}
+                </button>
+              )}
               {placedCount > 0 && (
                 <button
                   onClick={() => {
                     setPlaced({});
+                    setPreview(null);
                     invalidate();
                   }}
                   className="flex items-center gap-1 text-[#858585] hover:text-[#DC2626] cursor-pointer"
@@ -617,7 +745,10 @@ export const PitchCalibrationModal: React.FC<PitchCalibrationModalProps> = ({
                       <span className="font-mono font-bold">{result.quality.loo_rmse_m} m</span>
                     </span>
                   )}
-                  <span className="text-[#858585]">Yellow lines = projected pitch markings</span>
+                  <span className="text-[#858585]">
+                    Yellow lines = projected pitch markings · drag a line to tilt or curve it onto the real
+                    marking (right-click a blue bend point to remove it)
+                  </span>
                 </div>
                 {result.warnings.map((w) => (
                   <div key={w} className="text-[#92400E]">

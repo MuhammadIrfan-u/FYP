@@ -13,8 +13,17 @@ import {
   AlertCircle,
   ShieldAlert,
   ArrowRightLeft,
+  Trophy,
+  Flag,
 } from 'lucide-react';
-import { DetectionBox, PossessionEventItem, PossessionState } from '@/types/football';
+import {
+  DetectionBox,
+  FoulEvent,
+  GoalEvent,
+  GoalLandmarkGoal,
+  PossessionEventItem,
+  PossessionState,
+} from '@/types/football';
 import {
   analyzeFrameWithYOLO,
   resetPossessionSession,
@@ -24,7 +33,21 @@ import {
 
 const LIVE_POLL_INTERVAL_MS = 100;
 const BANNER_DURATION_MS = 2200;
+const GOAL_BANNER_DURATION_MS = 3500;
+const FOUL_BANNER_DURATION_MS = 2800;
 const CARRIER_GOLD = '#F5B700';
+
+/** Live frames go to the backend at full resolution (it tiles them at 640 px).
+ * Only frames beyond 4096 px are reduced, to keep the upload size sane. */
+const MAX_FRAME_SIDE = 4096;
+const FRAME_JPEG_QUALITY = 0.85;
+
+function fullResSize(w: number, h: number): { w: number; h: number } {
+  const ow = w || 640;
+  const oh = h || 360;
+  const scale = Math.min(1, MAX_FRAME_SIDE / Math.max(ow, oh));
+  return { w: Math.round(ow * scale), h: Math.round(oh * scale) };
+}
 
 function createSessionId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -53,6 +76,12 @@ interface TacticalVideoPlayerProps {
   /** Called when the live tracking session restarts (new video or restart from 00:00). */
   onPossessionReset?: () => void;
   onPlayStateChange?: (isPlaying: boolean) => void;
+  /** Backend filename of the video, so the backend uses its marked goal landmarks. */
+  videoFilename?: string;
+  /** Marked goal mouths, drawn over the video (percent coordinates). */
+  goalMarks?: GoalLandmarkGoal[];
+  /** Run the foul model on live frames (default: backend default, on). */
+  detectFouls?: boolean;
 }
 
 export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
@@ -63,10 +92,13 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
   confidenceThreshold = 0.25,
   classConfidences,
   timeline,
-  modelName = 'best_5.onnx',
+  modelName = 'improve_model_best.pt',
   onDetectionsUpdate,
   onPossessionReset,
   onPlayStateChange,
+  videoFilename,
+  goalMarks,
+  detectFouls,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -81,6 +113,12 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
 
   const [possession, setPossession] = useState<PossessionState | null>(null);
   const [bannerEvent, setBannerEvent] = useState<PossessionEventItem | null>(null);
+  const [goalBanner, setGoalBanner] = useState<GoalEvent | null>(null);
+  const lastGoalIdRef = useRef<string | null>(null);
+  const goalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [foulBanner, setFoulBanner] = useState<FoulEvent | null>(null);
+  const lastFoulIdRef = useRef<string | null>(null);
+  const foulTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTimeSec, setCurrentTimeSec] = useState<number>(0);
@@ -117,9 +155,29 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
     bannerTimerRef.current = setTimeout(() => setBannerEvent(null), BANNER_DURATION_MS);
   }, []);
 
+  // GOAL! popup (takes priority over the possession banner while visible).
+  const showGoalBanner = useCallback((goal: GoalEvent | null | undefined) => {
+    if (!goal || goal.id === lastGoalIdRef.current) return;
+    lastGoalIdRef.current = goal.id;
+    setGoalBanner(goal);
+    if (goalTimerRef.current) clearTimeout(goalTimerRef.current);
+    goalTimerRef.current = setTimeout(() => setGoalBanner(null), GOAL_BANNER_DURATION_MS);
+  }, []);
+
+  // FOUL! popup (below the goal banner, above the possession banner).
+  const showFoulBanner = useCallback((foul: FoulEvent | null | undefined) => {
+    if (!foul || foul.id === lastFoulIdRef.current) return;
+    lastFoulIdRef.current = foul.id;
+    setFoulBanner(foul);
+    if (foulTimerRef.current) clearTimeout(foulTimerRef.current);
+    foulTimerRef.current = setTimeout(() => setFoulBanner(null), FOUL_BANNER_DURATION_MS);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      if (goalTimerRef.current) clearTimeout(goalTimerRef.current);
+      if (foulTimerRef.current) clearTimeout(foulTimerRef.current);
     };
   }, []);
 
@@ -133,8 +191,12 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
   const restartPossessionSession = useCallback(() => {
     resetPendingRef.current = true;
     lastBannerEventIdRef.current = null;
+    lastGoalIdRef.current = null;
+    lastFoulIdRef.current = null;
     setPossession(null);
     setBannerEvent(null);
+    setGoalBanner(null);
+    setFoulBanner(null);
     if (sessionIdRef.current) {
       void resetPossessionSession(sessionIdRef.current);
     }
@@ -155,6 +217,12 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
       }
     }
   }, [videoUrl, restartPossessionSession]);
+
+  // Goals marked or changed: start a fresh session so the backend reloads them.
+  const goalMarksSignature = JSON.stringify(goalMarks ?? []);
+  useEffect(() => {
+    restartPossessionSession();
+  }, [goalMarksSignature, restartPossessionSession]);
 
   // Filter boxes by confidence threshold (incorporating per-class confidence if provided)
   const visibleBoxes: DetectionBox[] = currentBoxes.filter((box) => {
@@ -177,19 +245,16 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
         const video = videoRef.current;
         const canvas = canvasRef.current || document.createElement('canvas');
 
-        // Downscale to 640px max width for ~30KB payload (50x speedup in network & decode)
-        const origW = video.videoWidth || 640;
-        const origH = video.videoHeight || 360;
-        const scale = Math.min(1, 640 / Math.max(origW, origH));
-        const targetW = Math.max(320, Math.round(origW * scale));
-        const targetH = Math.max(180, Math.round(origH * scale));
+        // Send the full-resolution frame: the backend cuts it into 640 px tiles
+        // (the model's training size), so far players stay large enough to detect.
+        const { w: targetW, h: targetH } = fullResSize(video.videoWidth, video.videoHeight);
 
         canvas.width = targetW;
         canvas.height = targetH;
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(video, 0, 0, targetW, targetH);
-          dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+          dataUrl = canvas.toDataURL('image/jpeg', FRAME_JPEG_QUALITY);
         }
       }
 
@@ -204,18 +269,14 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
         });
         if (img.width > 0) {
           const canvas = canvasRef.current || document.createElement('canvas');
-          const origW = img.width || 640;
-          const origH = img.height || 360;
-          const scale = Math.min(1, 640 / Math.max(origW, origH));
-          const targetW = Math.max(320, Math.round(origW * scale));
-          const targetH = Math.max(180, Math.round(origH * scale));
+          const { w: targetW, h: targetH } = fullResSize(img.width, img.height);
 
           canvas.width = targetW;
           canvas.height = targetH;
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(img, 0, 0, targetW, targetH);
-            dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+            dataUrl = canvas.toDataURL('image/jpeg', FRAME_JPEG_QUALITY);
           }
         }
       }
@@ -231,6 +292,8 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
         sessionId: getSessionId(),
         timestamp: frameTime,
         resetSession,
+        videoFilename,
+        detectFouls,
       });
 
       if (res && res.success) {
@@ -238,11 +301,15 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
         setLastLatencyMs(res.inference_time_ms || 40);
 
         const mappedBoxes: DetectionBox[] = res.detections.map(toDetectionBox);
+        // Foul-model boxes are drawn, but kept out of the per-class counts.
+        const foulBoxes: DetectionBox[] = (res.foul_detections ?? []).map(toDetectionBox);
         const framePossession = res.possession ?? null;
 
-        setCurrentBoxes(mappedBoxes);
+        setCurrentBoxes([...mappedBoxes, ...foulBoxes]);
         setPossession(framePossession);
         showPossessionBanner(framePossession?.event);
+        showGoalBanner(framePossession?.goal_event);
+        showFoulBanner(framePossession?.foul_event);
 
         if (onDetectionsUpdate) {
           onDetectionsUpdate(mappedBoxes, res.class_counts, res.inference_time_ms, framePossession);
@@ -265,6 +332,10 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
     imageSrc,
     getSessionId,
     showPossessionBanner,
+    showGoalBanner,
+    showFoulBanner,
+    videoFilename,
+    detectFouls,
   ]);
 
   // Synchronize timeline detections if available
@@ -290,10 +361,13 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
       const entry = timeline[closest.toFixed(2)] || timeline[closest.toString()];
       if (entry && entry.detections) {
         const mapped: DetectionBox[] = entry.detections.map(toDetectionBox);
+        const foulBoxes: DetectionBox[] = (entry.foul_detections ?? []).map(toDetectionBox);
         const entryPossession = entry.possession ?? null;
-        setCurrentBoxes(mapped);
+        setCurrentBoxes([...mapped, ...foulBoxes]);
         setPossession(entryPossession);
         showPossessionBanner(entryPossession?.event);
+        showGoalBanner(entryPossession?.goal_event);
+        showFoulBanner(entryPossession?.foul_event);
         if (onDetectionsUpdate) {
           onDetectionsUpdate(mapped, entry.counts, lastLatencyMs, entryPossession);
         }
@@ -301,7 +375,14 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
       }
     }
     return false;
-  }, [timeline, onDetectionsUpdate, lastLatencyMs, showPossessionBanner]);
+  }, [
+    timeline,
+    onDetectionsUpdate,
+    lastLatencyMs,
+    showPossessionBanner,
+    showGoalBanner,
+    showFoulBanner,
+  ]);
 
   // Playback timer simulation when video element has error or fallback image is used
   useEffect(() => {
@@ -442,6 +523,28 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
           bg: 'bg-[#3CB4FA]/20',
           badge: 'bg-[#3CB4FA] text-white',
           name: 'Referee',
+        };
+      // Foul model (fouldetection.pt): crimson foul, orange-red fouler, amber victim.
+      case 'foul':
+        return {
+          border: 'border-[#DC143C] border-dashed',
+          bg: 'bg-[#DC143C]/15',
+          badge: 'bg-[#DC143C] text-white',
+          name: 'Foul',
+        };
+      case 'fouling_player':
+        return {
+          border: 'border-[#FF4500]',
+          bg: 'bg-[#FF4500]/15',
+          badge: 'bg-[#FF4500] text-white',
+          name: 'Fouler',
+        };
+      case 'victim':
+        return {
+          border: 'border-[#FFAA00]',
+          bg: 'bg-[#FFAA00]/15',
+          badge: 'bg-[#FFAA00] text-[#242424]',
+          name: 'Fouled',
         };
       case 'assistant_referee':
         return {
@@ -585,6 +688,41 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
           />
         )}
 
+        {/* Marked goal mouths (goal detection uses only these) */}
+        {goalMarks && goalMarks.length > 0 && (
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+          >
+            {goalMarks.map((g) => {
+              const p = g.points;
+              const quad = [p.post_left_bottom, p.post_right_bottom, p.post_right_top, p.post_left_top];
+              return (
+                <g key={g.id}>
+                  <polygon
+                    points={quad.map(([x, y]) => `${x},${y}`).join(' ')}
+                    fill="rgba(255,255,255,0.06)"
+                    stroke="#FFFFFF"
+                    strokeWidth={1.2}
+                    strokeDasharray="4 3"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <line
+                    x1={p.post_left_bottom[0]}
+                    y1={p.post_left_bottom[1]}
+                    x2={p.post_right_bottom[0]}
+                    y2={p.post_right_bottom[1]}
+                    stroke={CARRIER_GOLD}
+                    strokeWidth={2}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
+              );
+            })}
+          </svg>
+        )}
+
         {/* YOLO Bounding Boxes Layer */}
         {showBoxes && (
           <div className="absolute inset-0 pointer-events-none">
@@ -680,7 +818,7 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
               isPlaying ? 'bg-[#16A34A] animate-pulse' : 'bg-[#D97706]'
             }`}
           />
-          <span className="font-semibold text-[#242424]">Model: {modelName || 'best_5.onnx'}</span>
+          <span className="font-semibold text-[#242424]">Model: {modelName || 'improve_model_best.pt'}</span>
           <span>•</span>
           <span className="font-mono text-[#555555]">{lastLatencyMs}ms</span>
           <span>•</span>
@@ -728,11 +866,61 @@ export const TacticalVideoPlayer: React.FC<TacticalVideoPlayerProps> = ({
                 ? 'Ball in transit'
                 : 'No carrier'}
             </span>
+            {possession.goals_enabled && possession.score && (
+              <span className="text-[10px] font-mono font-bold text-[#F5B700]">
+                Goals {possession.score.team_1} – {possession.score.team_2}
+              </span>
+            )}
+            {possession.fouls_enabled && possession.fouls && (
+              <span className="text-[10px] font-mono font-bold text-[#FCA5A5]">
+                Fouls {possession.fouls.team_1} – {possession.fouls.team_2}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* GOAL! popup banner (priority over possession banners) */}
+        {goalBanner && (
+          <div
+            key={goalBanner.id}
+            className="absolute top-[16%] left-1/2 -translate-x-1/2 pointer-events-none z-20 animate-in fade-in zoom-in-75 duration-300"
+          >
+            <div className="px-6 sm:px-10 py-3 rounded-2xl border-2 border-[#FDE68A] bg-[#D97706]/95 shadow-2xl text-white text-center">
+              <div className="flex items-center justify-center gap-2 text-xl sm:text-3xl font-black tracking-widest uppercase">
+                <Trophy className="w-6 h-6 sm:w-8 sm:h-8 animate-bounce" />
+                <span>Goal!</span>
+              </div>
+              <div className="text-[11px] sm:text-sm font-semibold mt-0.5">
+                {goalBanner.team != null
+                  ? `Team ${goalBanner.team}${goalBanner.scorer != null ? ` • #${goalBanner.scorer}` : ''}`
+                  : 'Scorer not identified'}
+                {' • '}
+                {goalBanner.score.team_1} – {goalBanner.score.team_2}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* FOUL! popup banner (below goals, above possession banners) */}
+        {foulBanner && !goalBanner && (
+          <div
+            key={foulBanner.id}
+            className="absolute top-[16%] left-1/2 -translate-x-1/2 pointer-events-none z-20 animate-in fade-in zoom-in-75 duration-300"
+          >
+            <div className="px-6 sm:px-9 py-2.5 rounded-2xl border-2 border-[#FCA5A5] bg-[#B91C1C]/95 shadow-2xl text-white text-center">
+              <div className="flex items-center justify-center gap-2 text-lg sm:text-2xl font-black tracking-widest uppercase">
+                <Flag className="w-5 h-5 sm:w-7 sm:h-7" />
+                <span>Foul!</span>
+              </div>
+              <div className="text-[11px] sm:text-sm font-semibold mt-0.5">
+                {foulBanner.description}
+              </div>
+            </div>
           </div>
         )}
 
         {/* Possession Lost / Not Lost popup banner */}
-        {bannerEvent && (
+        {bannerEvent && !goalBanner && !foulBanner && (
           <div
             key={bannerEvent.id}
             className="absolute top-[18%] left-1/2 -translate-x-1/2 pointer-events-none z-10 animate-in fade-in zoom-in-90 slide-in-from-top-4 duration-300"

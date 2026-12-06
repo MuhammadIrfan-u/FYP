@@ -10,6 +10,8 @@ import type {
 } from '@/types/football';
 import { fetchTacticalHeatmaps, type MatchLogUrls } from '@/lib/yoloApi';
 import { TacticalHeatmap } from '@/components/common/TacticalHeatmap';
+import { PassNetwork } from '@/components/common/PassNetwork';
+import { PassMap } from '@/components/common/PassMap';
 
 interface MatchStatsPanelProps {
   stats: MatchStats;
@@ -25,6 +27,7 @@ const EVENT_STYLE: Record<string, { label: string; cls: string }> = {
   interception: { label: 'INTERCEPT', cls: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]' },
   tackle: { label: 'TACKLE', cls: 'bg-[#FFF7ED] text-[#9A3412] border-[#FED7AA]' },
   out: { label: 'OUT', cls: 'bg-[#F5F5F4] text-[#44403C] border-[#E7E5E4]' },
+  foul: { label: 'FOUL', cls: 'bg-[#FFE4E6] text-[#9F1239] border-[#FECDD3]' },
 };
 
 function fmt(t: number): string {
@@ -34,7 +37,9 @@ function fmt(t: number): string {
 }
 
 export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({ stats, logs, teams, onSeek }) => {
-  const [filter, setFilter] = useState<'all' | 'goal' | 'pass' | 'turnover' | 'out'>('all');
+  const [filter, setFilter] = useState<'all' | 'goal' | 'pass' | 'turnover' | 'foul' | 'out'>(
+    'all'
+  );
   const [heatmaps, setHeatmaps] = useState<TacticalHeatmaps | null>(null);
 
   // heatmaps.json is rewritten after every chunk; refetch when new samples arrive.
@@ -76,6 +81,10 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({ stats, logs, t
     { label: 'Interceptions won', a: t1.interceptions, b: t2.interceptions },
     { label: 'Tackles won', a: t1.tackles, b: t2.tackles },
     { label: 'Turnovers', a: t1.turnovers, b: t2.turnovers },
+    // Older jobs (before the foul model) have no foul counts.
+    ...(t1.fouls != null || t2.fouls != null
+      ? [{ label: 'Fouls committed', a: t1.fouls ?? 0, b: t2.fouls ?? 0 }]
+      : []),
     { label: 'Distance covered', a: `${t1.distance_km} km`, b: `${t2.distance_km} km` },
   ];
 
@@ -156,7 +165,7 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({ stats, logs, t
               <ArrowRightLeft className="w-3.5 h-3.5" /> Match event log
             </span>
             <div className="flex gap-1">
-              {(['all', 'goal', 'pass', 'turnover', 'out'] as const).map((f) => (
+              {(['all', 'goal', 'pass', 'turnover', 'foul', 'out'] as const).map((f) => (
                 <button
                   key={f}
                   onClick={() => setFilter(f)}
@@ -167,6 +176,7 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({ stats, logs, t
                   {f === 'all' ? 'All' : f === 'turnover' ? 'Turnovers' : `${f[0].toUpperCase()}${f.slice(1)}s`}
                   {f === 'pass' && stats.event_counts.pass ? ` ${stats.event_counts.pass}` : ''}
                   {f === 'goal' && stats.event_counts.goal ? ` ${stats.event_counts.goal}` : ''}
+                  {f === 'foul' && stats.event_counts.foul ? ` ${stats.event_counts.foul}` : ''}
                 </button>
               ))}
             </div>
@@ -251,6 +261,27 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({ stats, logs, t
         </div>
       )}
 
+      {/* Pass map: direction of every pass, with its time */}
+      {stats.pass_map && (
+        <PassMap
+          passes={stats.pass_map}
+          pitch={stats.pitch ?? { length: 105, width: 68 }}
+          color={color}
+          teamName={(t) => name(t)}
+        />
+      )}
+
+      {/* Pass network: who passes to whom, on the pitch */}
+      {stats.pass_network_nodes && (
+        <PassNetwork
+          edges={stats.pass_network}
+          nodes={stats.pass_network_nodes}
+          pitch={stats.pitch ?? { length: 105, width: 68 }}
+          color={color}
+          teamName={(t) => name(t)}
+        />
+      )}
+
       {/* Player table */}
       <div className="p-4 rounded-2xl bg-white border border-[#E8E3D8]">
         <div className="text-xs font-bold text-[#242424] flex items-center gap-1.5 mb-2">
@@ -260,7 +291,7 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({ stats, logs, t
           <table className="w-full text-[11px]">
             <thead className="text-[#858585] text-left sticky top-0 bg-white">
               <tr>
-                {['Track', 'Team', 'Distance', 'Top speed', 'Avg pos (m)', 'Touches', 'Passes', 'Received', 'Lost', 'On ball', 'Goals'].map(
+                {['Track', 'Team', 'Distance', 'Top speed', 'Avg pos (m)', 'Touches', 'Passes', 'Received', 'Lost', 'On ball', 'Goals', 'Fouls (com./suf.)'].map(
                   (h) => (
                     <th key={h} className="py-1.5 pr-3 font-semibold whitespace-nowrap">
                       {h}
@@ -293,6 +324,9 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({ stats, logs, t
                   <td className="py-1 pr-3">{p.turnovers}</td>
                   <td className="py-1 pr-3">{p.possession_sec}s</td>
                   <td className="py-1 pr-3">{p.goals}</td>
+                  <td className="py-1 pr-3">
+                    {p.fouls_committed ?? 0} / {p.fouls_suffered ?? 0}
+                  </td>
                 </tr>
               ))}
             </tbody>

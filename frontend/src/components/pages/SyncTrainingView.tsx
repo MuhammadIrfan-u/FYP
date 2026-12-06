@@ -34,6 +34,7 @@ import {
   fetchVideoAsFile,
   YOLO_API_BASE,
 } from '@/lib/yoloApi';
+import { MergeOverlapEditor, type MergeOverlap } from '@/components/common/MergeOverlapEditor';
 
 export const SyncTrainingView: React.FC = () => {
   const { showToast, uploadFootballVideo, setActivePage } = useFootball();
@@ -63,6 +64,13 @@ export const SyncTrainingView: React.FC = () => {
   const [isMerging, setIsMerging] = useState<boolean>(false);
   const [mergeJob, setMergeJob] = useState<MergeJob | null>(null);
   const [mergeHeight, setMergeHeight] = useState<number>(1080);
+  // Camera 2 dragged over Camera 1 (shared strip kept once in the merged video).
+  const [mergeOverlap, setMergeOverlap] = useState<MergeOverlap>({
+    overlapRatio: 0,
+    offsetYRatio: 0,
+  });
+  // Merges already added to the sessions (each finished merge is added once).
+  const addedMergesRef = useRef<Set<string>>(new Set());
   const [isSendingToModel, setIsSendingToModel] = useState<boolean>(false);
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
   const mergePollRef = useRef<number | null>(null);
@@ -105,6 +113,17 @@ export const SyncTrainingView: React.FC = () => {
       setPreviewUrlB(syncResult.video_b.video_url);
     }
   }, [fileB, sampleFilenameB, syncResult?.video_b?.video_url]);
+
+  // Recognised camera pair: start from the overlap it was merged with last time.
+  const recognisedLayout = syncResult?.reference_pair?.layout;
+  useEffect(() => {
+    if (recognisedLayout) {
+      setMergeOverlap({
+        overlapRatio: recognisedLayout.overlap_ratio ?? 0,
+        offsetYRatio: recognisedLayout.offset_y_ratio ?? 0,
+      });
+    }
+  }, [recognisedLayout]);
 
   // Custom dragged clap positions
   const [customClapA, setCustomClapA] = useState<number | null>(null);
@@ -498,6 +517,8 @@ export const SyncTrainingView: React.FC = () => {
         trimToOverlap: true,
         outputHeight: mergeHeight,
         title: 'cam1_cam2',
+        overlapRatio: mergeOverlap.overlapRatio,
+        offsetYRatio: mergeOverlap.offsetYRatio,
       });
       setMergeJob(job);
       showToast('Merging Camera 1 and Camera 2 into a single video...');
@@ -512,11 +533,12 @@ export const SyncTrainingView: React.FC = () => {
             if (mergePollRef.current) window.clearInterval(mergePollRef.current);
             mergePollRef.current = null;
             setIsMerging(false);
-            showToast(
-              status.status === 'completed'
-                ? 'Merged side-by-side video is ready to preview and download.'
-                : status.error || 'Merge failed.'
-            );
+            if (status.status === 'completed') {
+              // Every finished merge goes straight into the sessions.
+              void addMergedToSessions(status);
+            } else {
+              showToast(status.error || 'Merge failed.');
+            }
           }
         } catch (pollErr) {
           console.error(pollErr);
@@ -554,29 +576,44 @@ export const SyncTrainingView: React.FC = () => {
     }
   };
 
-  // Register the merged MP4 as a normal session so the AI model can analyse it
-  const handleUseMergedForAnalysis = async () => {
-    if (!mergeJob?.merged_video_url || isSendingToModel) return;
+  // Register the merged MP4 as a normal session so the AI model can analyse it.
+  // Runs automatically when a merge finishes; the button stays for a manual retry.
+  const addMergedToSessions = async (job: MergeJob | null, navigate = false) => {
+    if (!job?.merged_video_url) return;
+    if (addedMergesRef.current.has(job.job_id) && !navigate) return;
+    addedMergesRef.current.add(job.job_id);
     setIsSendingToModel(true);
     try {
-      showToast('Adding the merged video to your sessions...');
-      const file = await fetchVideoAsFile(
-        mergeJob.merged_video_url,
-        mergeJob.merged_filename
-      );
-      const res = await uploadFootballVideo(file, 'Merged Camera 1 + Camera 2');
+      showToast('Merge finished — adding it to your sessions...');
+      const file = await fetchVideoAsFile(job.merged_video_url, job.merged_filename);
+      const title = job.reference_pair
+        ? `Merged ${job.reference_pair} (logged events)`
+        : 'Merged Camera 1 + Camera 2';
+      const res = await uploadFootballVideo(file, title);
       if (res.success) {
-        showToast('Merged video added as a session. Calibrate the pitch to analyse it.');
-        setActivePage('upload');
+        showToast(
+          'Merged video added to your sessions. Place the pitch landmarks and goals to analyse it.'
+        );
+        if (navigate) setActivePage('upload');
       } else {
+        addedMergesRef.current.delete(job.job_id);
         showToast(res.error || 'Could not add the merged video as a session.');
       }
     } catch (err) {
       console.error(err);
+      addedMergesRef.current.delete(job.job_id);
       showToast(err instanceof Error ? err.message : 'Could not add the merged video.');
     } finally {
       setIsSendingToModel(false);
     }
+  };
+  const handleUseMergedForAnalysis = () => {
+    if (isSendingToModel) return;
+    if (mergeJob && addedMergesRef.current.has(mergeJob.job_id)) {
+      setActivePage('upload'); // already a session: just go there
+      return;
+    }
+    void addMergedToSessions(mergeJob, true);
   };
 
   // Helper to format seconds as MM:SS.ms
@@ -1666,6 +1703,45 @@ export const SyncTrainingView: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* OVERLAP EDITOR: drag Camera 2 over Camera 1 to cover the shared region */}
+          {syncResult?.video_a?.filename && syncResult?.video_b?.filename && (
+            <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl p-5 shadow-sm space-y-3">
+              <div className="flex items-center gap-2 border-b border-[#E8E3D8] pb-3">
+                <Layers className="w-4 h-4 text-[#262626]" />
+                <h3 className="text-sm font-bold text-[#242424]">Overlap the two cameras</h3>
+              </div>
+              {syncResult.reference_pair && (
+                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-[#ECFEFF] border border-[#A5F3FC] text-[11px] text-[#155E75]">
+                  <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    Recognised camera pair <strong>{syncResult.reference_pair.id}</strong> (matched by file
+                    hash). Its merged video will use the saved event log for passes, goals, fouls and
+                    possession.
+                    {syncResult.reference_pair.layout
+                      ? ' The overlap is pre-filled from the last merge.'
+                      : ''}{' '}
+                    You still place the pitch landmarks and goals as usual.
+                  </span>
+                </div>
+              )}
+              <p className="text-xs text-[#858585] leading-relaxed">
+                Drag <strong className="text-[#242424]">Camera 2</strong> onto Camera 1 until the part of the
+                pitch both cameras see lines up (lower the transparency to compare). That shared strip
+                appears only once in the merged video, cut at the yellow seam. Leave it at 0% for a plain
+                side-by-side merge.
+              </p>
+              <MergeOverlapEditor
+                filenameA={syncResult.video_a.filename}
+                filenameB={syncResult.video_b.filename}
+                timeA={mergeTrimA}
+                timeB={mergeTrimB}
+                value={mergeOverlap}
+                onChange={setMergeOverlap}
+                disabled={isMerging}
+              />
+            </div>
+          )}
 
           {/* MERGED SINGLE-VIDEO RESULT: preview, download, feed to the AI model */}
           {mergeJob?.status === 'completed' && mergeJob.merged_video_url && (

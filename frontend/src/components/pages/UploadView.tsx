@@ -21,6 +21,7 @@ import {
 import { useFootball } from '@/context/FootballContext';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PitchCalibrationModal } from '@/components/common/PitchCalibrationModal';
+import { GoalLandmarkModal } from '@/components/common/GoalLandmarkModal';
 import { MatchVideo } from '@/types/football';
 
 export const UploadView: React.FC = () => {
@@ -41,6 +42,8 @@ export const UploadView: React.FC = () => {
     isLoadingSessions,
     setPassesSessionId,
     setPassesAutoStart,
+    detectFouls,
+    setDetectFouls,
   } = useFootball();
 
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -59,10 +62,15 @@ export const UploadView: React.FC = () => {
     'player': 0.25,
     'referee': 0.25,
     'assistant_referee': 0.25,
+    'foul': 0.35,
+    'fouling_player': 0.30,
+    'victim': 0.30,
   });
+  const [modalDetectFouls, setModalDetectFouls] = useState<boolean>(true);
   const [isStartingStream, setIsStartingStream] = useState<boolean>(false);
   // Step 1: drag-and-drop pitch landmarks (homography) before any analysis starts.
   const [calibrationVideo, setCalibrationVideo] = useState<MatchVideo | null>(null);
+  const [goalVideo, setGoalVideo] = useState<MatchVideo | null>(null);
   const [calibrationSummary, setCalibrationSummary] = useState<string | null>(null);
   const [modalInferFps, setModalInferFps] = useState<number>(5);
   const [modalMaxMinutes, setModalMaxMinutes] = useState<number>(0);
@@ -172,17 +180,23 @@ export const UploadView: React.FC = () => {
       'player': classConfidences['player'] ?? 0.25,
       'referee': classConfidences['referee'] ?? 0.25,
       'assistant_referee': classConfidences['assistant_referee'] ?? 0.25,
+      'foul': classConfidences['foul'] ?? 0.35,
+      'fouling_player': classConfidences['fouling_player'] ?? 0.30,
+      'victim': classConfidences['victim'] ?? 0.30,
     });
+    setModalDetectFouls(detectFouls);
   };
 
   const handleStartBackgroundAnnotate = async () => {
     if (!modalVideo) return;
     setIsStartingStream(true);
     setConfidenceThreshold(modalGlobalConf);
+    setDetectFouls(modalDetectFouls);
     await startBackgroundSession(modalVideo, modalClassConfs, {
       inferFps: modalInferFps,
       maxDuration: modalMaxMinutes > 0 ? modalMaxMinutes * 60 : undefined,
       requireCalibration: true,
+      detectFouls: modalDetectFouls,
     });
     setIsStartingStream(false);
     setModalVideo(null);
@@ -581,6 +595,55 @@ export const UploadView: React.FC = () => {
               </label>
             </div>
 
+            {/* Foul detection (separate foul model) */}
+            <div className="p-4 rounded-2xl bg-white border border-[#E8E3D8] space-y-3 text-xs">
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <span className="space-y-0.5">
+                  <span className="font-bold text-[#242424] flex items-center gap-1.5">
+                    <span>🟥</span> Detect Fouls
+                  </span>
+                  <span className="block text-[10px] text-[#858585] leading-relaxed">
+                    Runs the foul model next to the main model. A foul is counted once it is
+                    seen on at least two nearby samples, then credited to the fouling player&apos;s
+                    team. Slower: one extra model pass per sample.
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={modalDetectFouls}
+                  onChange={(e) => setModalDetectFouls(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#DC143C] cursor-pointer shrink-0"
+                />
+              </label>
+              {modalDetectFouls && (
+                <div className="p-3 rounded-xl bg-[#FAF8F4] border border-[#E8E3D8] space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#242424]">Foul confidence</span>
+                    <span className="font-mono font-bold text-[#DC143C] text-[11px]">
+                      {Math.round((modalClassConfs['foul'] ?? 0.35) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.05"
+                    max="0.95"
+                    step="0.05"
+                    value={modalClassConfs['foul'] ?? 0.35}
+                    onChange={(e) =>
+                      setModalClassConfs((prev) => ({
+                        ...prev,
+                        foul: parseFloat(e.target.value),
+                      }))
+                    }
+                    className="w-full accent-[#DC143C] cursor-pointer"
+                  />
+                  <div className="text-[9px] text-[#858585]">
+                    Discard foul boxes &lt; {Math.round((modalClassConfs['foul'] ?? 0.35) * 100)}%
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Concept callout */}
             <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534] space-y-1.5">
               <div className="font-bold flex items-center gap-1.5">
@@ -712,32 +775,39 @@ export const UploadView: React.FC = () => {
                     <div className="text-[9px] text-[#858585]">Discard players &lt; {Math.round((modalClassConfs['player'] ?? 0.25) * 100)}%</div>
                   </div>
 
-                  {/* Player with Ball */}
-                  <div className="p-3 rounded-xl bg-[#FAF8F4] border border-[#E8E3D8] space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-[#242424] flex items-center gap-1.5">
-                        <span>👟⚽</span> Player with Ball
-                      </span>
-                      <span className="font-mono font-bold text-[#9333EA] text-[11px]">
-                        {Math.round((modalClassConfs['player with ball'] ?? 0.25) * 100)}%
-                      </span>
+                  {/* Match officials */}
+                  {(
+                    [
+                      ['referee', 'Referee', 'referees'],
+                      ['assistant_referee', 'Assistant Referee', 'assistant referees'],
+                    ] as const
+                  ).map(([key, label, noun]) => (
+                    <div key={key} className="p-3 rounded-xl bg-[#FAF8F4] border border-[#E8E3D8] space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[#242424] flex items-center gap-1.5">
+                          <span>🟨</span> {label}
+                        </span>
+                        <span className="font-mono font-bold text-[#0891B2] text-[11px]">
+                          {Math.round((modalClassConfs[key] ?? 0.25) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.05"
+                        max="0.95"
+                        step="0.05"
+                        value={modalClassConfs[key] ?? 0.25}
+                        onChange={(e) =>
+                          setModalClassConfs((prev) => ({
+                            ...prev,
+                            [key]: parseFloat(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-[#0891B2] cursor-pointer"
+                      />
+                      <div className="text-[9px] text-[#858585]">Discard {noun} &lt; {Math.round((modalClassConfs[key] ?? 0.25) * 100)}%</div>
                     </div>
-                    <input
-                      type="range"
-                      min="0.05"
-                      max="0.95"
-                      step="0.05"
-                      value={modalClassConfs['player with ball'] ?? 0.25}
-                      onChange={(e) =>
-                        setModalClassConfs((prev) => ({
-                          ...prev,
-                          'player with ball': parseFloat(e.target.value),
-                        }))
-                      }
-                      className="w-full accent-[#9333EA] cursor-pointer"
-                    />
-                    <div className="text-[9px] text-[#858585]">Discard dribblers &lt; {Math.round((modalClassConfs['player with ball'] ?? 0.25) * 100)}%</div>
-                  </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -785,6 +855,26 @@ export const UploadView: React.FC = () => {
               `${result.quality.points} landmarks, ${result.quality.model}` +
                 (result.quality.loo_rmse_m != null ? `, ±${result.quality.loo_rmse_m} m` : '')
             );
+            // Next: mark the goals (optional) before the analysis settings.
+            setGoalVideo(target);
+          }}
+        />
+      )}
+
+      {/* Goal landmarks — optional step; skipped, goals are detected automatically */}
+      {goalVideo && (
+        <GoalLandmarkModal
+          video={goalVideo}
+          onClose={() => setGoalVideo(null)}
+          continueLabel="Save goals & continue to step 2"
+          onSkip={() => {
+            const target = goalVideo;
+            setGoalVideo(null);
+            handleOpenAnnotateModal(target);
+          }}
+          onSaved={() => {
+            const target = goalVideo;
+            setGoalVideo(null);
             handleOpenAnnotateModal(target);
           }}
         />

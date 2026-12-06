@@ -1,0 +1,53 @@
+{
+  "video_filename": "merged_cam1_cam2_d9467806_182e13a4.mp4",
+  "image_width": 4094,
+  "image_height": 1080,
+  "goals": [
+    {
+      "id": "goal_1",
+      "side": "left",
+      "label": "Goal 1",
+      "points": {
+        "post_left_bottom": [
+          17.885,
+          33.444
+        ],
+        "post_right_bottom": [
+          20.518,
+          29.62
+        ],
+        "post_right_top": [
+          20.237,
+          25.296
+        ],
+        "post_left_top": [
+          17.528,
+          28.704
+        ]
+      }
+    },
+    {
+      "id": "goal_2",
+      "side": null,
+      "label": "Goal 2",
+      "points": {
+        "post_left_bottom": [
+          78.588,
+          27.352
+        ],
+        "post_right_bottom": [
+          81.26,
+          30.685
+        ],
+        "post_right_top": [
+          81.578,
+          26.009
+        ],
+        "post_left_top": [
+          78.889,
+          22.815
+        ]
+      }
+    }
+  ]
+}

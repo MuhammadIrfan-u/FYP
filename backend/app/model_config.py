@@ -4,37 +4,115 @@ Kept in one place because swapping the model touches inference size, the class
 names every service filters on, and the per-class confidence defaults - which
 were previously hardcoded in seven files.
 
-The current model (``improve_model_best.pt``) differs from the old ``best_5``
-in two ways that matter:
+The active model is ``improve_model_best.pt`` (tried first; see below). The
+standalone passing drills are the exception and always use ``best_5.pt``. The
+``best_5`` files (classes ``football``, ``football goal``, ``player``,
+``player with ball``) are the fallbacks:
 
-* It has **no ``player with ball`` class**. Whoever is carrying the ball is
-  worked out geometrically instead, from the ball's position relative to each
-  player. ``CARRIER_CLASS`` is still honoured where a model provides it.
-* It detects **referees and assistant referees** as their own classes. They are
-  deliberately absent from :data:`PLAYER_CLASSES`, so officials are never
-  clustered into a team, never counted in possession and never credited with a
-  pass.
+* ``best_5.pt`` is tried first and runs at 640, the size it was trained at. On
+  real frames it finds ~18% more (small, distant) players than the ONNX export.
+* ``best_5.onnx`` is a **static 480x480 export** (input ``[1, 3, 480, 480]``), so
+  it must always run at 480; it is ~25% faster on CPU.
+* ``improve_model_best.pt`` stays as a last fallback. It has no
+  ``player with ball`` class (the carrier is then worked out geometrically, from
+  the ball's position relative to each player) and detects referees, which are
+  deliberately absent from :data:`PLAYER_CLASSES`.
+
+Environment overrides:
+
+* ``YOLO_MODEL_FILENAME`` - a file in ``backend/assets`` to try before the
+  defaults (e.g. ``best_5.onnx`` for speed).
+* ``YOLO_INFER_IMGSZ`` - inference size for models that accept any size. Ignored
+  for static ONNX exports, which only run at their export size.
 """
 
 from __future__ import annotations
 
-# Model files tried in order; the first that exists is loaded.
-MODEL_FILENAMES: tuple[str, ...] = (
+import logging
+import os
+from pathlib import Path
+
+logger = logging.getLogger("model_config")
+
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+
+DEFAULT_MODEL_FILENAMES: tuple[str, ...] = (
+    # Main detector for the whole app (match analysis, passes, goals, live API).
+    # The standalone passing drills load best_5.pt on their own (drills/).
     "improve_model_best.pt",
-    "best_5.onnx",
     "best_5.pt",
+    "best_5.onnx",
 )
 
-INFER_IMGSZ = 640
-"""Inference resolution. 640 is the size ``improve_model_best.pt`` was trained
-at (``args.yaml``: ``imgsz: 640``); running a model at its training size is the
-sane default, and it costs about the same per frame as the old 480 ONNX path."""
+MODEL_INPUT_SIZES: dict[str, int] = {
+    "best_5.pt": 640,  # training size (train_args imgsz: 640)
+    "best_5.onnx": 480,  # static export: input [1, 3, 480, 480]
+    "improve_model_best.pt": 640,  # training size (args.yaml imgsz: 640)
+}
+"""Native input size per model file. Each model runs at its own size."""
+
+STATIC_INPUT_MODELS: frozenset[str] = frozenset({"best_5.onnx"})
+"""Exports with a fixed input shape: any other inference size would fail."""
+
+DEFAULT_IMGSZ = 640
+
+
+def model_filenames(env: dict[str, str] | None = None) -> tuple[str, ...]:
+    """Model files to try, in order: ``YOLO_MODEL_FILENAME`` first, then defaults."""
+    env = os.environ if env is None else env
+    override = Path(env.get("YOLO_MODEL_FILENAME", "").strip()).name
+    if not override:
+        return DEFAULT_MODEL_FILENAMES
+    return (override, *(n for n in DEFAULT_MODEL_FILENAMES if n != override))
+
+
+def resolve_model_filename(
+    assets_dir: Path = ASSETS_DIR, env: dict[str, str] | None = None
+) -> str:
+    """First candidate that exists on disk (the first name if none exist)."""
+    names = model_filenames(env)
+    for name in names:
+        if (assets_dir / name).exists():
+            return name
+    return names[0]
+
+
+def infer_imgsz_for(filename: str, env: dict[str, str] | None = None) -> int:
+    """Inference size for a model file: its export size if static, else native/env."""
+    env = os.environ if env is None else env
+    native = MODEL_INPUT_SIZES.get(filename, DEFAULT_IMGSZ)
+    if filename in STATIC_INPUT_MODELS:
+        return native
+    raw = env.get("YOLO_INFER_IMGSZ", "").strip()
+    if raw:
+        try:
+            size = int(raw)
+            if size >= 32 and size % 32 == 0:
+                return size
+        except ValueError:
+            pass
+        logger.warning(
+            "Ignoring invalid YOLO_INFER_IMGSZ=%r (needs a multiple of 32)", raw
+        )
+    return native
+
+
+MODEL_FILENAMES: tuple[str, ...] = model_filenames()
+"""Model files tried in order; the first that exists is loaded."""
+
+ACTIVE_MODEL_FILENAME: str = resolve_model_filename()
+
+INFER_IMGSZ: int = infer_imgsz_for(ACTIVE_MODEL_FILENAME)
+"""Inference resolution of the active model (640 for best_5.pt, 480 for the
+static best_5.onnx). Every service reads it from here, so the live frame API,
+batch analysis, tiled inference and the 5s chunk worker all agree."""
 
 # --- classes ---------------------------------------------------------------
 BALL_CLASS = "football"
 GOAL_CLASS = "football goal"
 CARRIER_CLASS = "player with ball"
-"""Only produced by the older model. Code must work without it."""
+"""Produced by best_5 (the active model). Code must still work without it, for
+the improve_model_best.pt fallback."""
 
 PLAYER_CLASSES: tuple[str, ...] = ("player", CARRIER_CLASS)
 """Classes treated as outfield players: team clustering, possession, passes."""
@@ -44,31 +122,33 @@ OFFICIAL_CLASSES: tuple[str, ...] = ("referee", "assistant_referee")
 
 COUNTED_CLASSES: tuple[str, ...] = (
     "player",
+    CARRIER_CLASS,
     BALL_CLASS,
     GOAL_CLASS,
-    CARRIER_CLASS,
     *OFFICIAL_CLASSES,
 )
-"""Seeds the per-class count dictionaries. Classes outside this list are still
-counted; they are just added on first sight."""
+"""Seeds the per-class count dictionaries (best_5's four classes, plus officials
+for the fallback model). Classes outside this list are still counted; they are
+just added on first sight."""
 
 DEFAULT_CLASS_CONFIDENCES: dict[str, float] = {
-    GOAL_CLASS: 0.35,
-    BALL_CLASS: 0.30,
     "player": 0.25,
     CARRIER_CLASS: 0.25,
+    BALL_CLASS: 0.30,
+    GOAL_CLASS: 0.35,
+    # Only used by the improve_model_best.pt fallback.
     "referee": 0.25,
     "assistant_referee": 0.25,
 }
 
 FALLBACK_CLASS_NAMES: dict[int, str] = {
-    0: "assistant_referee",
-    1: BALL_CLASS,
-    2: GOAL_CLASS,
-    3: "player",
-    4: "referee",
+    0: BALL_CLASS,
+    1: GOAL_CLASS,
+    2: "player",
+    3: CARRIER_CLASS,
 }
-"""Reported when no model could be loaded, so the API still describes itself."""
+"""best_5's class ids, reported when no model could be loaded so the API still
+describes itself."""
 
 
 def empty_class_counts() -> dict[str, int]:
@@ -82,3 +162,79 @@ def is_player(cls_name: str) -> bool:
 
 def is_official(cls_name: str) -> bool:
     return cls_name.lower().strip() in OFFICIAL_CLASSES
+
+
+# --- foul detection model ----------------------------------------------------
+# A second, separate YOLOv8n detector (``fouldetection.pt``, trained 5 epochs at
+# 640) that runs alongside the main model. Its classes are kept apart from the
+# main model's on purpose: they are never players, officials, balls or goals, so
+# foul boxes can never reach team clustering, possession, passes or goals.
+
+FOUL_CLASS = "foul"
+FOULING_PLAYER_CLASS = "fouling_player"
+VICTIM_CLASS = "victim"
+
+FOUL_CLASSES: tuple[str, ...] = (FOUL_CLASS, FOULING_PLAYER_CLASS, VICTIM_CLASS)
+"""Classes of the foul model (ids 0, 1, 2)."""
+
+DEFAULT_FOUL_MODEL_FILENAME = "fouldetection.pt"
+FOUL_MODEL_FILENAME: str = (
+    Path(os.environ.get("YOLO_FOUL_MODEL_FILENAME", "").strip()).name
+    or DEFAULT_FOUL_MODEL_FILENAME
+)
+"""Foul model file in ``backend/assets`` (override with ``YOLO_FOUL_MODEL_FILENAME``)."""
+
+FOUL_INFER_IMGSZ = 640
+"""The foul model's training size."""
+
+DEFAULT_FOUL_CLASS_CONFIDENCES: dict[str, float] = {
+    FOUL_CLASS: 0.35,
+    FOULING_PLAYER_CLASS: 0.30,
+    VICTIM_CLASS: 0.30,
+}
+
+FOUL_FALLBACK_CLASS_NAMES: dict[int, str] = dict(enumerate(FOUL_CLASSES))
+
+if set(FOUL_CLASSES) & set(PLAYER_CLASSES + OFFICIAL_CLASSES):
+    raise RuntimeError("foul classes must stay out of the player and official classes")
+
+
+def is_foul_class(cls_name: str) -> bool:
+    return cls_name.lower().strip() in FOUL_CLASSES
+
+
+def without_foul_detections(detections: list[dict]) -> list[dict]:
+    """Main-model detections with any foul-model box removed.
+
+    Isolation guard: foul boxes must never reach player tracking, team clustering,
+    carrier selection, passes, goals or pitch analytics, even if a caller mixes
+    them into the main detection list.
+    """
+    return [
+        d
+        for d in detections
+        if d.get("source") != "foul_model"
+        and not is_foul_class(str(d.get("class", "")))
+    ]
+
+
+def split_class_confidences(
+    class_confidences: dict[str, float] | None,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Split one class -> confidence map into (main model, foul model) parts.
+
+    The foul part always holds all three foul classes (defaults filled in), so the
+    frontend may send one combined map for both models.
+    """
+    main: dict[str, float] = {}
+    foul = dict(DEFAULT_FOUL_CLASS_CONFIDENCES)
+    for k, v in (class_confidences or {}).items():
+        try:
+            value = float(v)
+        except (TypeError, ValueError):
+            continue
+        if is_foul_class(str(k)):
+            foul[str(k).lower().strip()] = value
+        else:
+            main[k] = value
+    return main, foul

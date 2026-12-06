@@ -129,6 +129,9 @@ def configured_mock_model(mock_detection_boxes, monkeypatch):
     monkeypatch.setattr(main, "model", mock_model)
     monkeypatch.setattr(main, "MODEL_LOADED", True)
     monkeypatch.setattr(main, "MODEL_CLASSES", mock_model.names)
+    # No real foul model in API tests; tests that need one mock it explicitly.
+    monkeypatch.setattr(main, "foul_model", None)
+    monkeypatch.setattr(main, "FOUL_MODEL_LOADED", False)
     return mock_model
 
 
@@ -182,3 +185,23 @@ def dummy_db(dummy_db_engine):
 def client(temp_uploads_dir, configured_mock_model, dummy_db):
     """FastAPI TestClient with isolated uploads, mocked model, and dummy in-memory DB."""
     return TestClient(main.app)
+
+
+_EXIT_STATUS = {"code": 0}
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _EXIT_STATUS["code"] = int(exitstatus)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    # Native libraries (torch / onnxruntime / OpenCV) can leave a C++ thread
+    # running that aborts the interpreter at shutdown ("terminate called
+    # without an active exception", exit 134) after every test passed. All
+    # reports (incl. coverage) are written by now, so exit with pytest's code.
+    import os
+
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(_EXIT_STATUS["code"])
