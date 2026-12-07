@@ -1624,6 +1624,16 @@ def start_passing_drill(req: PassingDrillRequest):
     )
     if not Path(cfg.model_path).exists():
         raise HTTPException(status_code=503, detail="Drill model best_5.pt is missing.")
+    # RAG coaching feedback: 2-player drill only for now (3-player comes next).
+    feedback_fn = None
+    if req.players == 2:
+        from app.services.drill_feedback import (
+            generate_two_player_feedback,
+            warm_up_two_player_feedback,
+        )
+
+        warm_up_two_player_feedback()  # loads while the video is analysed
+        feedback_fn = generate_two_player_feedback
     return start_drill_job(
         path,
         DRILLS_DIR,
@@ -1631,6 +1641,7 @@ def start_passing_drill(req: PassingDrillRequest):
         cfg,
         frame_stride=req.frame_stride,
         max_duration=req.max_duration,
+        feedback_fn=feedback_fn,
     )
 
 

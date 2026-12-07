@@ -217,11 +217,56 @@ export interface DrillSummary {
   frames_processed: number;
   passes: DrillPass[];
   report?: DrillReport;
+  /** RAG coaching feedback (2-player drill): backend/Rag_Passes_Drill/two_player_feedback.py */
+  coach_feedback?: DrillCoachFeedback;
+}
+
+/** One coaching sentence for a player, grounded on the passing knowledge base. */
+export interface DrillCoachCue {
+  /** "control" | "weight" | "release" | "tempo" | "rhythm" | "stability" | "fatigue" | "involvement" | "progress" | "idle" */
+  weakness: string;
+  label: string;
+  feedback: string;
+  /** False when the line is a fixed fallback, not generated from the knowledge base. */
+  grounded: boolean;
+  /** Knowledge-base pages it was grounded on, e.g. "file.pdf, p. 2". */
+  sources: string[];
+}
+
+/** One timeline cue, pinned to a `window_sec` slot of the drill video. */
+export interface DrillCoachTimelineEntry extends DrillCoachCue {
+  start_sec: number;
+  end_sec: number;
+  /** Passes inside this window ("idle" when the trailing span had none). */
+  passes: number;
+}
+
+export interface DrillCoachFeedback {
+  /** One sentence for the pair, aimed at their main weakness. */
+  feedback: string;
+  /** Weakness code / label of that sentence; null when there were too few passes. */
+  focus: string | null;
+  label: string | null;
+  /** Every team weakness found, in priority order. */
+  weaknesses: string[];
+  grounded: boolean;
+  /** LEFT / RIGHT -> their own cue. Empty when there were too few passes. */
+  players: Record<string, DrillCoachCue>;
+  /** One cue per `window_sec` of video, each judged on the trailing `span_sec`. */
+  timeline?: DrillCoachTimelineEntry[];
+  window_sec?: number;
+  span_sec?: number;
+  stats: Record<string, unknown>;
+  sources: string[];
+  model: string | null;
+  llm_calls: number;
 }
 
 export interface DrillJob {
   job_id: string;
   status: 'queued' | 'running' | 'completed' | 'failed';
+  /** "feedback" while the coaching feedback is being written (video already analysed). */
+  stage?: string | null;
   players: number;
   video_filename: string;
   progress: number | null;

@@ -827,6 +827,30 @@ def _store_drill(key: str, job: dict[str, Any], out_root: Path) -> None:
         logger.warning("Could not cache drill job %s: %s", job.get("job_id"), e)
 
 
+def _attach_feedback(
+    summary: dict[str, Any],
+    out_dir: Path,
+    feedback_fn: Callable[[dict[str, Any]], dict[str, Any] | None],
+) -> dict[str, Any] | None:
+    """Adds ``coach_feedback`` to the summary and drill_summary.json.
+
+    Feedback is optional: any failure is logged and the drill result stands.
+    """
+    try:
+        feedback = feedback_fn(summary)
+    except Exception:
+        logger.exception("Drill coaching feedback failed")
+        return None
+    if feedback is None:
+        return None
+    summary["coach_feedback"] = feedback
+    try:
+        (out_dir / "drill_summary.json").write_text(json.dumps(summary, indent=2))
+    except OSError as e:
+        logger.warning("Could not write coaching feedback to %s: %s", out_dir, e)
+    return feedback
+
+
 def start_drill_job(
     video_path: Path,
     out_root: Path,
@@ -838,7 +862,11 @@ def start_drill_job(
     run_async: bool = True,
     use_cache: bool = True,
     process_fn: Callable[..., dict[str, Any]] | None = None,
+    feedback_fn: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
+    """Runs a drill in the background. ``feedback_fn`` (e.g. the 2-player RAG
+    coach) is called with the finished summary; its result is stored as
+    ``summary["coach_feedback"]``."""
     process_fn = process_fn or process_drill_video
     key = None
     if use_cache:
@@ -850,6 +878,21 @@ def start_drill_job(
         cached = _cached_drill(key, out_root)
         if cached is not None:
             logger.info("Drill cache hit: %s", cached["job_id"])
+            summary = cached.get("summary")
+            # Runs cached before feedback existed (or whose feedback failed) get
+            # it now, once; the cache entry is then updated.
+            if (
+                feedback_fn is not None
+                and isinstance(summary, dict)
+                and "coach_feedback" not in summary
+                and _attach_feedback(summary, out_root / cached["job_id"], feedback_fn)
+                is not None
+            ):
+                _store_drill(
+                    key,
+                    {k: v for k, v in cached.items() if k != "from_cache"},
+                    out_root,
+                )
             with _LOCK:
                 DRILL_JOBS[cached["job_id"]] = cached
             return dict(cached)
@@ -860,6 +903,7 @@ def start_drill_job(
     job: dict[str, Any] = {
         "job_id": job_id,
         "status": "queued",
+        "stage": None,  # "feedback" while the coaching feedback is generated
         "players": getattr(cfg, "num_players", 1),
         "drill": getattr(cfg, "drill", "passing"),
         "video_filename": video_path.name,
@@ -888,9 +932,13 @@ def start_drill_job(
             summary = process_fn(
                 video_path, out_dir, cfg, model, frame_stride, max_duration, update
             )
+            if feedback_fn is not None:
+                update({"stage": "feedback"})
+                _attach_feedback(summary, out_dir, feedback_fn)
             update(
                 {
                     "status": "completed",
+                    "stage": None,
                     "progress": 100.0,
                     "summary": summary,
                     "passes": summary["passes"],

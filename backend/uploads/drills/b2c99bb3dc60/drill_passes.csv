@@ -1,0 +1,8 @@
+pass,direction,timestamp_s,ball_travel_s,hold_s
+1,RIGHT -> LEFT,2.133,0.367,0.6
+2,LEFT -> RIGHT,3.6,0.1,0.367
+3,RIGHT -> LEFT,5.167,0.433,0.733
+4,LEFT -> RIGHT,6.6,0.167,0.533
+5,RIGHT -> LEFT,8.1,0.3,1.033
+6,LEFT -> RIGHT,9.933,0.333,0.767
+7,RIGHT -> LEFT,12.533,0.3,1.867

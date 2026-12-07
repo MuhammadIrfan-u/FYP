@@ -108,6 +108,22 @@ MAX_GAP_SEC = 2.0                # above this the first touch is costing time
 MAX_CONNECTION_SHARE_PCT = 50.0  # above this one pairing dominates the drill
 MIN_PLAYERS_INVOLVED = 3         # fewer than this is not a team passing pattern
 
+# ---- 2-player passing drill (Training -> Drills -> Passing Drills) ----------
+# Thresholds applied to the drill report built by app/services/drill_jobs.py
+# (drill_report + rate_players). Two players 5-15 m apart passing along the
+# ground: a pass roughly every 2 s (~30/min) is a good rhythm. Coaching
+# conventions, not measured constants - tune once drill footage is labelled.
+TWO_PLAYER_MIN_PASSES = 4               # fewer passes than this: too little to judge
+TWO_PLAYER_MIN_PASSES_PER_MIN = 20.0    # below this the drill is too slow
+TWO_PLAYER_MAX_BREAKDOWN_RATE = 0.10    # breakdowns per pass above this: control issue
+TWO_PLAYER_MAX_BALL_TRAVEL_SEC = 1.2    # above this passes are under-hit / bobbling
+TWO_PLAYER_MAX_HOLD_SEC = 1.5           # above this players take too long to release
+TWO_PLAYER_MIN_CONSISTENCY = 60         # rhythm score (0-100) below this is uneven
+TWO_PLAYER_MIN_STABILITY = 50           # position stability (0-100) below this drifts
+TWO_PLAYER_FATIGUE_DROP_PCT = -20.0     # second half this much slower than the first
+TWO_PLAYER_FATIGUE_MIN_PASSES = 12      # ...judged only on drills with this many passes
+TWO_PLAYER_PART_MIN = 7.0               # a player's rating part (0-10) below this is a weakness
+
 # One sentence needs nowhere near MAX_TOKENS. Capping the cue/feedback calls
 # keeps them fast (they sit inside a video job) and cheap.
 #
