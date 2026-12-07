@@ -195,7 +195,7 @@
     }
   },
   "coach_feedback": {
-    "feedback": "Add passive defenders and require one\u2011touch passes while moving, increasing pressure and decision speed.",
+    "feedback": "Both players must one\u2011touch pass, alternating feet, scanning and maintaining a faster rhythm.",
     "focus": "progress",
     "label": "Ready to progress",
     "weaknesses": [
@@ -206,7 +206,7 @@
       "LEFT": {
         "weakness": "stability",
         "label": "Body position",
-        "feedback": "You should stay on your toes, keep knees bent, and open your hips.",
+        "feedback": "You should stay on your toes, keep a low balanced stance, and open your body.",
         "grounded": true,
         "sources": [
           "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 1",
@@ -218,11 +218,12 @@
       "RIGHT": {
         "weakness": "progress",
         "label": "Ready to progress",
-        "feedback": "You should now add passive defenders to pressure your passes, increasing difficulty.",
+        "feedback": "You must one\u2011touch pass with both feet, keeping tempo rapid and body open.",
         "grounded": true,
         "sources": [
           "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 1",
           "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 2",
+          "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 14",
           "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 15"
         ]
       }
@@ -233,11 +234,12 @@
         "end_sec": 5.0,
         "weakness": "progress",
         "label": "Ready to progress",
-        "feedback": "Add passive defenders pressing, forcing quicker, weighted passes into space.",
+        "feedback": "Both players exchange one\u2011touch, inside\u2011foot passes, alternating feet, maintaining rapid, well\u2011weighted tempo.",
         "grounded": true,
         "sources": [
           "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 1",
           "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 2",
+          "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 14",
           "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 15"
         ],
         "passes": 2
@@ -247,11 +249,12 @@
         "end_sec": 10.0,
         "weakness": "progress",
         "label": "Ready to progress",
-        "feedback": "Add passive defenders pressing, forcing quicker, weighted passes into space.",
+        "feedback": "Both players exchange one\u2011touch, inside\u2011foot passes, alternating feet, maintaining rapid, well\u2011weighted tempo.",
         "grounded": true,
         "sources": [
           "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 1",
           "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 2",
+          "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 14",
           "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 15"
         ],
         "passes": 4
@@ -261,11 +264,12 @@
         "end_sec": 14.2,
         "weakness": "progress",
         "label": "Ready to progress",
-        "feedback": "Add passive defenders pressing, forcing quicker, weighted passes into space.",
+        "feedback": "Both players exchange one\u2011touch, inside\u2011foot passes, alternating feet, maintaining rapid, well\u2011weighted tempo.",
         "grounded": true,
         "sources": [
           "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 1",
           "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 2",
+          "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 14",
           "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 15"
         ],
         "passes": 1
@@ -292,6 +296,7 @@
       "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 1",
       "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 2",
       "FIFA_Session_Plan_peacock-passing and receiving-new.pdf, p. 3",
+      "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 14",
       "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 15",
       "thinking_on_your_feet_-_football_and_physics_-_notes_for_coaches.pdf, p. 21"
     ],

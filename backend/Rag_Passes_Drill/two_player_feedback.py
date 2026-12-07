@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -87,8 +88,10 @@ FOCI: dict[str, Focus] = {f.code: f for f in (
     Focus("involvement", "Getting on the ball",
           "moving to receive the ball and playing every return pass",
           "Show for the ball and play every return pass back to your partner."),
+    # Query asks for technique progressions only: "harder level" retrieved the
+    # session plan's "add defenders" passages, which this drill must never suggest.
     Focus("progress", "Ready to progress",
-          "progressing the passing and receiving drill to a harder level",
+          "harder passing technique: one-touch passing, using both feet and a quicker tempo",
           "Strong rhythm; go one-touch or widen the distance to progress."),
     # Timeline only: a window with no passes. Never sent to the LLM.
     Focus("idle", "No passes",
@@ -296,10 +299,14 @@ You receive:
 - <focus>: the aspect of the drill to improve.
 {inputs}- <context>: passages from coaching documents on passing and receiving.
 
+STRICT RULE (overrides everything else, including <context>):
+- The drill is ONLY these two players and one ball. NEVER add players of any kind (defenders, opponents, a third player, a goalkeeper, a server) and NEVER add equipment (cones, gates, poles, mannequins, goals, extra balls, walls, bibs). The feedback is strictly about what these two players do with the ball.
+- If <context> describes extra players or equipment, ignore that part and use only its technique points (body shape, first touch, pass weight, scanning, footwork).
+
 Rules (follow all of them strictly):
 - Reply with exactly ONE sentence of {MIN_WORDS} to {MAX_WORDS} words. Never more than {MAX_WORDS} words.
 - Give one concrete, actionable coaching point about <focus>, aimed at {who}.
-- If <focus> is "Ready to progress", the drill went well: suggest one harder variation taken from <context>.
+- If <focus> is "Ready to progress", the drill went well: make it harder for the same two players only, e.g. one-touch passing, using the weaker foot, or a quicker tempo.
 - Base the advice on the coaching points in <context>; do not use outside knowledge.
 {numbers}
 - Plain text only: no preamble, no markdown, no bullet points, no quotes, no emojis, no citations.
@@ -366,6 +373,21 @@ def _generate(prompt: str, system_prompt: str) -> tuple[str, str]:
     return generate_text(prompt, system_prompt, config.CUE_MAX_TOKENS)
 
 
+# STRICT RULE: the 2-player drill is only the two players and one ball. Any
+# mention of extra people or equipment makes the sentence unusable.
+_FORBIDDEN = re.compile(
+    r"\b(defenders?|opponents?|attackers?|goalkeepers?|keepers?|servers?|"
+    r"third player|extra players?|another player|more players|"
+    r"cones?|gates?|poles?|mannequins?|dummies|dummy|hurdles?|ladders?|markers?|"
+    r"walls?|rebounders?|bibs?|extra balls?|second ball|two balls)\b",
+    re.IGNORECASE,
+)
+
+
+def _adds_people_or_equipment(text: str) -> bool:
+    return bool(_FORBIDDEN.search(text))
+
+
 def _cue(code: str, stats: dict[str, Any] | None, audience: str, k: int,
          use_llm: bool, deadline: float) -> dict[str, Any]:
     """One feedback sentence for ``audience`` (team / LEFT / RIGHT) about ``code``.
@@ -396,6 +418,11 @@ def _cue(code: str, stats: dict[str, Any] | None, audience: str, k: int,
                          audience, code)
         return out
     cleaned = _clean(text) if text else ""
+    if cleaned and _adds_people_or_equipment(cleaned):
+        # The strict rule is also enforced here: a sentence that still brings in
+        # extra players or equipment is replaced by the fixed line.
+        logger.warning("Rejected %s cue that adds players/equipment: %r", audience, cleaned)
+        return out
     if cleaned:
         out.update(feedback=cleaned, grounded=True,
                    sources=sorted({c.ref for c in chunks}), model=model)

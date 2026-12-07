@@ -297,6 +297,31 @@ def test_missing_index_falls_back_without_retrying(monkeypatch, patched):
     assert patched["retrieve"] == [] and patched["generate"] == []
 
 
+def test_system_prompt_has_the_strict_rule():
+    for audience in ("team", "LEFT"):
+        for with_stats in (True, False):
+            prompt = tp._system_prompt(audience, with_stats)
+            assert "STRICT RULE" in prompt and "NEVER add players" in prompt
+            assert "NEVER add equipment" in prompt
+
+
+def test_cue_that_adds_players_or_equipment_is_rejected(monkeypatch, patched):
+    monkeypatch.setattr(
+        tp,
+        "_generate",
+        lambda p, sp: ("Add two passive defenders and cones to press the passer", "m"),
+    )
+    out = tp.two_player_feedback(make_summary(), use_llm=True)
+    assert out["grounded"] is False and out["llm_calls"] == 0
+    assert out["feedback"] == tp.FOCI["progress"].fallback
+
+
+def test_fixed_lines_follow_the_strict_rule():
+    for f in tp.FOCI.values():
+        assert not tp._adds_people_or_equipment(f.fallback), f.code
+    assert not tp._adds_people_or_equipment("Pass back to your team-mate firmly.")
+
+
 def test_too_few_passes_skips_the_llm(patched):
     out = tp.two_player_feedback(make_summary(total_passes=2), use_llm=True)
     assert out["feedback"] == tp.NOT_ENOUGH_PASSES and out["players"] == {}
