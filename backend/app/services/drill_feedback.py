@@ -40,31 +40,33 @@ def generate_drill_feedback(
         return None
 
 
-def generate_two_player_feedback(summary: dict[str, Any]) -> dict[str, Any] | None:
-    """Coaching feedback for a finished 2-player passing drill, or ``None``.
+def generate_drill_coach_feedback(summary: dict[str, Any]) -> dict[str, Any] | None:
+    """Coaching feedback for a finished passing drill, or ``None``.
 
-    ``summary`` is the dict ``process_drill_video`` returns (``drill_summary.json``).
-    Used by Training -> Drills -> Passing Drills -> 2-Player Passing.
+    Training -> Drills -> Passing Drills: 2-Player Passing, 3-Player Triangle and
+    Wall Passing. ``summary`` is the dict ``process_drill_video`` or
+    ``process_wall_video`` returns (``drill_summary.json``); the drill is
+    recognised from it.
     """
     try:
         if str(RAG_DIR) not in sys.path:
             sys.path.insert(0, str(RAG_DIR))
-        from two_player_feedback import two_player_feedback
+        from drill_coach import drill_coach_feedback
 
-        return two_player_feedback(summary)
+        return drill_coach_feedback(summary)
     except Exception:
-        logger.exception("2-player drill feedback (RAG) failed")
+        logger.exception("Passing-drill coach feedback (RAG) failed")
         return None
 
 
 _warm_started = False
 
 
-def warm_up_two_player_feedback() -> None:
+def warm_up_drill_coach() -> None:
     """Load the RAG models in the background (once per process).
 
     The first retrieval costs ~40 s (embedding model + vector index). Started
-    when a 2-player drill is submitted, it overlaps with the video analysis so
+    when a passing drill is submitted, it overlaps with the video analysis so
     the feedback step itself only pays for the LLM calls.
     """
     global _warm_started
@@ -76,11 +78,11 @@ def warm_up_two_player_feedback() -> None:
         try:
             if str(RAG_DIR) not in sys.path:
                 sys.path.insert(0, str(RAG_DIR))
-            from two_player_feedback import warm_up
+            from drill_coach import warm_up
 
             warm_up()
         except Exception:
-            logger.exception("2-player drill feedback warm-up failed")
+            logger.exception("Passing-drill coach warm-up failed")
 
     threading.Thread(target=run, name="rag-warm-up", daemon=True).start()
 

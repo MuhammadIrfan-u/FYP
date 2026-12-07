@@ -135,6 +135,8 @@ export interface WallDrillSummary {
   passes: WallRep[];
   wall_report: WallReport;
   positions?: Record<string, DrillPosition>;
+  /** RAG coaching feedback: backend/Rag_Passes_Drill/drill_coach.py */
+  coach_feedback?: DrillCoachFeedback;
 }
 
 export interface DrillPlayerRating {
@@ -217,13 +219,13 @@ export interface DrillSummary {
   frames_processed: number;
   passes: DrillPass[];
   report?: DrillReport;
-  /** RAG coaching feedback (2-player drill): backend/Rag_Passes_Drill/two_player_feedback.py */
+  /** RAG coaching feedback (2-player and triangle): backend/Rag_Passes_Drill/drill_coach.py */
   coach_feedback?: DrillCoachFeedback;
 }
 
 /** One coaching sentence for a player, grounded on the passing knowledge base. */
 export interface DrillCoachCue {
-  /** "control" | "weight" | "release" | "tempo" | "rhythm" | "stability" | "fatigue" | "involvement" | "progress" | "idle" */
+  /** "control" | "accuracy" | "weight" | "release" | "distribution" | "tempo" | "rhythm" | "stability" | "fatigue" | "involvement" | "progress" | "idle" */
   weakness: string;
   label: string;
   feedback: string;
@@ -242,7 +244,9 @@ export interface DrillCoachTimelineEntry extends DrillCoachCue {
 }
 
 export interface DrillCoachFeedback {
-  /** One sentence for the pair, aimed at their main weakness. */
+  /** Which drill it was written for. */
+  drill?: 'two_player' | 'triangle' | 'wall';
+  /** One sentence for the whole drill, aimed at its main weakness. */
   feedback: string;
   /** Weakness code / label of that sentence; null when there were too few passes. */
   focus: string | null;
@@ -250,7 +254,7 @@ export interface DrillCoachFeedback {
   /** Every team weakness found, in priority order. */
   weaknesses: string[];
   grounded: boolean;
-  /** LEFT / RIGHT -> their own cue. Empty when there were too few passes. */
+  /** LEFT / RIGHT (/ FAR) -> their own cue. Empty for the wall drill and when there were too few passes. */
   players: Record<string, DrillCoachCue>;
   /** One cue per `window_sec` of video, each judged on the trailing `span_sec`. */
   timeline?: DrillCoachTimelineEntry[];

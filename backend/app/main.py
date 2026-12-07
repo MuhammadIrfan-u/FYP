@@ -1624,16 +1624,13 @@ def start_passing_drill(req: PassingDrillRequest):
     )
     if not Path(cfg.model_path).exists():
         raise HTTPException(status_code=503, detail="Drill model best_5.pt is missing.")
-    # RAG coaching feedback: 2-player drill only for now (3-player comes next).
-    feedback_fn = None
-    if req.players == 2:
-        from app.services.drill_feedback import (
-            generate_two_player_feedback,
-            warm_up_two_player_feedback,
-        )
+    # RAG coaching feedback (2-player and 3-player triangle).
+    from app.services.drill_feedback import (
+        generate_drill_coach_feedback,
+        warm_up_drill_coach,
+    )
 
-        warm_up_two_player_feedback()  # loads while the video is analysed
-        feedback_fn = generate_two_player_feedback
+    warm_up_drill_coach()  # loads while the video is analysed
     return start_drill_job(
         path,
         DRILLS_DIR,
@@ -1641,7 +1638,7 @@ def start_passing_drill(req: PassingDrillRequest):
         cfg,
         frame_stride=req.frame_stride,
         max_duration=req.max_duration,
-        feedback_fn=feedback_fn,
+        feedback_fn=generate_drill_coach_feedback,
     )
 
 
@@ -1680,6 +1677,13 @@ def start_wall_drill(req: WallDrillRequest):
     )
     if not Path(cfg.model_path).exists():
         raise HTTPException(status_code=503, detail="Drill model best_5.pt is missing.")
+    # RAG coaching feedback (single-player wall drill).
+    from app.services.drill_feedback import (
+        generate_drill_coach_feedback,
+        warm_up_drill_coach,
+    )
+
+    warm_up_drill_coach()  # loads while the video is analysed
     return start_drill_job(
         path,
         DRILLS_DIR,
@@ -1688,6 +1692,7 @@ def start_wall_drill(req: WallDrillRequest):
         frame_stride=req.frame_stride,
         max_duration=req.max_duration,
         process_fn=process_wall_video,
+        feedback_fn=generate_drill_coach_feedback,
     )
 
 
