@@ -2,8 +2,6 @@
 
 import React, { useState } from 'react';
 import {
-  Bell,
-  Search,
   Menu,
   X,
   ChevronDown,
@@ -23,32 +21,7 @@ export const Header: React.FC = () => {
   } = useFootball();
   const { user, signOut } = useAuth();
 
-  const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState<boolean>(false);
-
-  const notifications = [
-    {
-      id: 1,
-      title: 'YOLO Analysis Finished',
-      desc: 'FC Dynamo vs Rapid Stars - 1st Half detection completed (342 passes, 14 shots).',
-      time: '12m ago',
-      unread: true,
-    },
-    {
-      id: 2,
-      title: 'Tactical Alert: Right Flank Underload',
-      desc: 'AI Coach noted right-wing touches at only 18% during the second 15m period.',
-      time: '35m ago',
-      unread: true,
-    },
-    {
-      id: 3,
-      title: 'Player Load Warning',
-      desc: 'Marcus Silva sustained 32 sprints above 30 km/h. Monitor recovery.',
-      time: '2h ago',
-      unread: false,
-    },
-  ];
 
   const userInitial = user?.email ? user.email.substring(0, 2).toUpperCase() : 'CO';
   const displayName = user?.email?.split('@')[0] || settings.coachName;
@@ -66,76 +39,13 @@ export const Header: React.FC = () => {
         </button>
       </div>
 
-      {/* Right Side: Search, Notification icon, Coach Profile */}
+      {/* Right Side: Coach Profile */}
       <div className="flex items-center gap-3 sm:gap-4">
-        {/* Quick Search Jump */}
-        <div className="hidden md:flex items-center bg-[#FAF8F4] border border-[#E8E3D8] rounded-lg px-2.5 py-1 text-xs text-[#858585] focus-within:border-[#262626] transition-colors w-48 lg:w-64">
-          <Search className="w-3.5 h-3.5 mr-2 text-[#858585]" />
-          <input
-            type="text"
-            placeholder="Search players, matches..."
-            className="bg-transparent border-none outline-none text-[#242424] placeholder-[#858585] w-full text-xs"
-          />
-        </div>
-
-        {/* Notifications Popover */}
-        <div className="relative">
-          <button
-            onClick={() => {
-              setNotificationsOpen(!notificationsOpen);
-              setProfileDropdownOpen(false);
-            }}
-            className="relative p-1.5 rounded-lg hover:bg-[#EEEBE3] text-[#555555] hover:text-[#242424] transition-colors"
-            title="Notifications"
-          >
-            <Bell className="w-4 h-4" />
-            <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#DC2626]" />
-          </button>
-
-          {/* Notifications Dropdown */}
-          {notificationsOpen && (
-            <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl shadow-xl p-3 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-              <div className="flex items-center justify-between pb-2 border-b border-[#E8E3D8] px-2">
-                <span className="text-xs font-bold text-[#242424] uppercase tracking-wider">
-                  Tactical Notifications
-                </span>
-                <span className="text-[10px] text-[#262626] font-semibold cursor-pointer hover:underline">
-                  Mark all as read
-                </span>
-              </div>
-              <div className="divide-y divide-[#E8E3D8]/60 mt-1 max-h-72 overflow-y-auto">
-                {notifications.map((n) => (
-                  <div
-                    key={n.id}
-                    className="p-2.5 hover:bg-[#EEEBE3] rounded-xl transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[#242424] flex items-center gap-1.5">
-                        {n.unread && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
-                        )}
-                        {n.title}
-                      </span>
-                      <span className="text-[10px] text-[#858585] font-mono">
-                        {n.time}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#404040] mt-1 leading-relaxed">
-                      {n.desc}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
         {/* Coach Profile Card & Dropdown */}
         <div className="relative">
           <button
             onClick={() => {
               setProfileDropdownOpen(!profileDropdownOpen);
-              setNotificationsOpen(false);
             }}
             className="flex items-center gap-3 pl-2 sm:pl-3 border-l border-[#E8E3D8] cursor-pointer group focus:outline-none"
           >

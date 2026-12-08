@@ -8,11 +8,8 @@ import { MobileDrawer } from '@/components/layout/MobileDrawer';
 import { DashboardView } from '@/components/pages/DashboardView';
 import { UploadView } from '@/components/pages/UploadView';
 import { AnalysisView } from '@/components/pages/AnalysisView';
-import { PassesView } from '@/components/pages/PassesView';
 import { TrainingPlansView } from '@/components/pages/TrainingPlansView';
 import { SyncTrainingView } from '@/components/pages/SyncTrainingView';
-import { MatchEventsView } from '@/components/pages/MatchEventsView';
-import { ReportsView } from '@/components/pages/ReportsView';
 import { SettingsView } from '@/components/pages/SettingsView';
 import { PassingDrillView } from '@/components/pages/PassingDrillView';
 import { WallDrillView } from '@/components/pages/WallDrillView';
@@ -31,16 +28,10 @@ export const DashboardShell: React.FC = () => {
         return <UploadView />;
       case 'analysis':
         return <AnalysisView />;
-      case 'passes':
-        return <PassesView />;
       case 'training_plans':
         return <TrainingPlansView />;
       case 'sync_training':
         return <SyncTrainingView />;
-      case 'events':
-        return <MatchEventsView />;
-      case 'reports':
-        return <ReportsView />;
       case 'settings':
         return <SettingsView />;
       case 'drill_two_player':

@@ -4,7 +4,6 @@ import React, { useState, useRef } from 'react';
 import {
   UploadCloud,
   FileVideo,
-  Play,
   Film,
   Sliders,
   Trash2,
@@ -16,7 +15,6 @@ import {
   Sparkles,
   Clapperboard,
   ArrowRight,
-  Share2,
 } from 'lucide-react';
 import { useFootball } from '@/context/FootballContext';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -29,7 +27,6 @@ export const UploadView: React.FC = () => {
     videos,
     uploadFootballVideo,
     deleteSession,
-    playSession,
     startBackgroundSession,
     confidenceThreshold,
     setConfidenceThreshold,
@@ -40,8 +37,6 @@ export const UploadView: React.FC = () => {
     uploadProgress,
     refreshSessions,
     isLoadingSessions,
-    setPassesSessionId,
-    setPassesAutoStart,
     detectFouls,
     setDetectFouls,
   } = useFootball();
@@ -164,12 +159,6 @@ export const UploadView: React.FC = () => {
     setDeletingId(null);
   };
 
-  // Pass detection lives on its own Passes tab; open it with this session selected.
-  const handleDetectPasses = (video: MatchVideo) => {
-    setPassesSessionId(video.id);
-    setPassesAutoStart(true);
-    setActivePage('passes');
-  };
 
   const handleOpenAnnotateModal = (video: MatchVideo) => {
     setModalVideo(video);
@@ -476,34 +465,14 @@ export const UploadView: React.FC = () => {
                       <StatusBadge status={vid.status} />
                     </div>
 
-                    {/* Play Video / View Results via Signed URL (Live Mode) */}
-                    <button
-                      onClick={() => playSession(vid)}
-                      className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all bg-[#262626] hover:bg-[#171717] text-white shadow-2xs cursor-pointer"
-                      title="Play video with real-time live detection"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-white" />
-                      <span>Play & Inspect</span>
-                    </button>
-
                     {/* Background 5s Chunked Video Inference */}
                     <button
                       onClick={() => setCalibrationVideo(vid)}
-                      className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all bg-[#16A34A] hover:bg-[#15803D] text-white shadow-2xs cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all bg-[#262626] hover:bg-[#171717] text-white shadow-2xs cursor-pointer"
                       title="Break video into 5-second subvideos, annotate in background, and stream progressively so you don't get bored"
                     >
                       <Film className="w-3.5 h-3.5 fill-white" />
                       <span>5s Stream & Annotate</span>
-                    </button>
-
-                    {/* Opens the Passes tab and starts pass detection for this session */}
-                    <button
-                      onClick={() => handleDetectPasses(vid)}
-                      className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-2xs cursor-pointer"
-                      title="Open the Passes tab and count passes between players across 5-second chunks"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                      <span>Detect Passes</span>
                     </button>
 
                     {/* Delete Session Button */}

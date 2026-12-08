@@ -6,10 +6,7 @@ import {
   UploadCloud,
   Cpu,
   Clapperboard,
-  Activity,
-  Share2,
   Target,
-  FileText,
   Settings,
   Sparkles,
   ChevronRight,
@@ -25,7 +22,6 @@ interface NavItem {
   id: PageId;
   label: string;
   icon: React.ElementType;
-  badge?: string;
 }
 
 export const Sidebar: React.FC = () => {
@@ -34,18 +30,15 @@ export const Sidebar: React.FC = () => {
   const navItems: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'upload', label: 'Upload Video', icon: UploadCloud },
-    { id: 'analysis', label: 'Video Analysis', icon: Cpu, badge: 'YOLO' },
-    { id: 'passes', label: 'Passes', icon: Share2 },
-    { id: 'training_plans', label: 'Training Plans', icon: Target, badge: 'RAG' },
-    { id: 'sync_training', label: 'Sync Training Videos', icon: Clapperboard, badge: 'NEW' },
-    { id: 'events', label: 'Match Events', icon: Activity },
-    { id: 'reports', label: 'Reports', icon: FileText },
+    { id: 'analysis', label: 'Video Analysis', icon: Cpu },
+    { id: 'training_plans', label: 'Training Plans', icon: Target },
+    { id: 'sync_training', label: 'Sync Training Videos', icon: Clapperboard },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
-  const sections: Array<{ title: string; items: NavItem[] }> = [
-    { title: 'Main Navigation', items: navItems },
-  ];
+  // Drills sits at 4th place: first three items, then Drills, then the rest.
+  const navBeforeDrills = navItems.slice(0, 3);
+  const navAfterDrills = navItems.slice(3);
 
   // Drills menu: "Drills" opens two options (passing / cone); each opens its drill list.
   const inDrills = DRILL_PAGES.includes(activePage);
@@ -61,6 +54,32 @@ export const Sidebar: React.FC = () => {
   const handleNavClick = (pageId: PageId) => {
     setActivePage(pageId);
     setMobileMenuOpen(false);
+  };
+
+  const renderNavItem = (item: NavItem) => {
+    const Icon = item.icon;
+    const isActive = activePage === item.id;
+
+    return (
+              <button
+                key={item.id}
+                onClick={() => handleNavClick(item.id)}
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-medium text-xs transition-all duration-150 group ${isActive
+                    ? 'bg-[#262626] text-[#FFFFFF] shadow-sm font-semibold'
+                    : 'text-[#858585] hover:bg-[#EEEBE3] hover:text-[#242424]'
+                  }`}
+              >
+                <div className="flex items-center gap-3">
+                  <Icon
+                    className={`w-4 h-4 transition-colors ${isActive
+                        ? 'text-white'
+                        : 'text-[#555555] group-hover:text-[#242424]'
+                      }`}
+                  />
+                  <span>{item.label}</span>
+                </div>
+              </button>
+    );
   };
 
   return (
@@ -102,55 +121,11 @@ export const Sidebar: React.FC = () => {
 
         {/* Navigation List */}
         <nav className="p-3 space-y-1 overflow-y-auto max-h-[calc(100vh-250px)]">
-          {sections.map((section) => (
-          <div key={section.title} className="space-y-1 pb-2">
-          <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[#858585]">
-            {section.title}
-          </div>
-          {section.items.map((item) => {
-            const Icon = item.icon;
-            const isActive = activePage === item.id;
-
-            return (
-              <button
-                key={item.id}
-                onClick={() => handleNavClick(item.id)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-medium text-xs transition-all duration-150 group ${isActive
-                    ? 'bg-[#262626] text-[#FFFFFF] shadow-sm font-semibold'
-                    : 'text-[#858585] hover:bg-[#EEEBE3] hover:text-[#242424]'
-                  }`}
-              >
-                <div className="flex items-center gap-3">
-                  <Icon
-                    className={`w-4 h-4 transition-colors ${isActive
-                        ? 'text-white'
-                        : 'text-[#555555] group-hover:text-[#242424]'
-                      }`}
-                  />
-                  <span>{item.label}</span>
-                </div>
-
-                {item.badge && (
-                  <span
-                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded tracking-wide ${isActive
-                        ? 'bg-white/20 text-white'
-                        : item.badge === 'AI'
-                          ? 'bg-[#7C3AED]/10 text-[#7C3AED] border border-[#7C3AED]/20'
-                          : 'bg-[#EEEBE3] text-[#404040] border border-[#D9D3C5]'
-                      }`}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-          </div>
-          ))}
           <div className="space-y-1 pb-2">
             <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[#858585]">
-              Training
+              Main Navigation
             </div>
+            {navBeforeDrills.map(renderNavItem)}
             <button
               onClick={() => setDrillsOpen((o) => !o)}
               className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-medium text-xs transition-all duration-150 group ${
@@ -201,9 +176,6 @@ export const Sidebar: React.FC = () => {
                                   <Icon className="w-3.5 h-3.5" />
                                   {d.title}
                                 </span>
-                                <span className={`text-[9px] font-bold px-1 rounded ${on ? 'bg-white/20' : 'bg-[#EEEBE3] text-[#404040]'}`}>
-                                  {d.badge}
-                                </span>
                               </button>
                             );
                           })}
@@ -214,6 +186,7 @@ export const Sidebar: React.FC = () => {
                 })}
               </div>
             )}
+            {navAfterDrills.map(renderNavItem)}
           </div>
         </nav>
       </div>

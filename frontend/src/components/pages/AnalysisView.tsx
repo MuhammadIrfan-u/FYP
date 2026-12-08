@@ -757,7 +757,7 @@ export const AnalysisView: React.FC = () => {
                   <button
                     onClick={() => handleTriggerBackgroundAnnotation()}
                     disabled={isReannotating}
-                    className="px-5 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer shadow-xs"
+                    className="px-5 py-2.5 rounded-xl bg-[#262626] hover:bg-[#171717] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer shadow-xs"
                   >
                     <Film className="w-4 h-4 fill-white" />
                     <span>Start 5s Background Annotation</span>
