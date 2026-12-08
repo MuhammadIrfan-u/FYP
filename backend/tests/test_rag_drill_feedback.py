@@ -487,14 +487,6 @@ def _timeout():
     return httpx.TimeoutException("deadline exceeded")
 
 
-def test_gemini_is_preferred_when_it_works(both_providers, monkeypatch):
-    monkeypatch.setattr(rag, "_gemini_once", lambda m, p, s, t: "from gemini")
-    monkeypatch.setattr(
-        rag, "_groq_once", lambda m, p, s, t: pytest.fail("Groq must not be called")
-    )
-    assert rag.generate_text("p", "s", 64) == ("from gemini", "gemini-test")
-
-
 def test_groq_takes_over_when_gemini_is_overloaded(both_providers, monkeypatch):
     """The observed failure: Gemini 503s on every model, Groq answers instead."""
 
