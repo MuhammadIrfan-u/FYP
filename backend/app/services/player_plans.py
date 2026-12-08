@@ -1,4 +1,5 @@
 """API routes for the player training-plan RAG in ``backend/Rag_Plans``."""
+
 from __future__ import annotations
 
 import logging
@@ -31,15 +32,18 @@ def list_players():
     from player_data import load_players
 
     players, source, warning = load_players()
-    return {"data_source": source, "warning": warning,
-            "players": [{"name": p["name"], "position": p["position"]} for p in players]}
+    return {
+        "data_source": source,
+        "warning": warning,
+        "players": [{"name": p["name"], "position": p["position"]} for p in players],
+    }
 
 
 @router.post("/generate")
 def generate(request: PlanRequest):
     _on_path()
-    from player_data import PlayerNotFound
     from planner import create_plan
+    from player_data import PlayerNotFound
 
     try:
         return create_plan(request.player_name)
@@ -51,4 +55,6 @@ def generate(request: PlanRequest):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Training-plan generation failed")
-        raise HTTPException(status_code=500, detail="Training-plan generation failed.") from exc
+        raise HTTPException(
+            status_code=500, detail="Training-plan generation failed."
+        ) from exc

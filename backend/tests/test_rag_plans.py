@@ -5,6 +5,7 @@ and the real embedding model:
 
     RAG_LIVE=1 venv/Scripts/python -m pytest tests/test_rag_plans.py --noconftest -v
 """
+
 import json
 import os
 import sys
@@ -14,13 +15,17 @@ import pytest
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "Rag_Plans"))
 
-import plan_config as cfg  # noqa: E402
-import planner  # noqa: E402
-from player_analysis import analyse  # noqa: E402
-from player_data import PlayerNotFound, find_player  # noqa: E402
-from rag import Chunk  # noqa: E402
+import plan_config as cfg
+import planner
+from player_analysis import analyse
+from player_data import PlayerNotFound, find_player
+from rag import Chunk
 
-SQUAD = json.loads((Path(__file__).parent / "fixtures" / "players_seed.json").read_text(encoding="utf-8"))
+SQUAD = json.loads(
+    (Path(__file__).parent / "fixtures" / "players_seed.json").read_text(
+        encoding="utf-8"
+    )
+)
 live = pytest.mark.skipif(os.environ.get("RAG_LIVE") != "1", reason="set RAG_LIVE=1")
 
 
@@ -30,17 +35,27 @@ def player(**stats):
 
 
 def test_metrics_are_computed_from_match_rows():
-    result = analyse(player(passes_attempted=50, passes_completed=30, tackles_attempted=4,
-                            tackles_won=4, interceptions=3, ball_losses=2))
+    result = analyse(
+        player(
+            passes_attempted=50,
+            passes_completed=30,
+            tackles_attempted=4,
+            tackles_won=4,
+            interceptions=3,
+            ball_losses=2,
+        )
+    )
     rows = {r["key"]: r for r in result["metrics"]}
     assert rows["pass_accuracy"]["value"] == 60.0
     assert [f["area"] for f in result["focus_areas"]] == ["passing"]
     assert result["focus_areas"][0]["target"] == "Pass accuracy: 60.0% -> 71.5%"
-    assert "shot_accuracy" not in rows          # not judged for defenders
+    assert "shot_accuracy" not in rows  # not judged for defenders
 
 
 def test_small_shortfall_is_not_a_focus_area():
-    result = analyse(player(passes_attempted=100, passes_completed=80, interceptions=3))     # 80% vs 83% is within 5%
+    result = analyse(
+        player(passes_attempted=100, passes_completed=80, interceptions=3)
+    )  # 80% vs 83% is within 5%
     assert result["focus_areas"] == []
 
 
@@ -60,14 +75,25 @@ def test_find_player():
 
 
 FOCUS = [{"area": "passing"}]
-PASSAGES = [(1, "passing", Chunk("Use a 30x30m area.", "a.pdf", 2, 0.8)),
-            (2, "finishing", Chunk("Shoot.", "b.pdf", 1, 0.8))]
+PASSAGES = [
+    (1, "passing", Chunk("Use a 30x30m area.", "a.pdf", 2, 0.8)),
+    (2, "finishing", Chunk("Shoot.", "b.pdf", 1, 0.8)),
+]
 
 
 def reply(**drill):
-    base = {"name": "Pairs (Passage 1)", "how": "Pass in a 30x30m area for 12 minutes.",
-            "coaching_points": [], "passage": "1"}
-    return json.dumps({"summary": "s", "sessions": [{"area": "passing", "drills": [{**base, **drill}]}]})
+    base = {
+        "name": "Pairs (Passage 1)",
+        "how": "Pass in a 30x30m area for 12 minutes.",
+        "coaching_points": [],
+        "passage": "1",
+    }
+    return json.dumps(
+        {
+            "summary": "s",
+            "sessions": [{"area": "passing", "drills": [{**base, **drill}]}],
+        }
+    )
 
 
 def test_plan_takes_source_from_index_and_flags_unstated_numbers():
@@ -106,5 +132,15 @@ def test_live_plan(name):
     assert len(result["plan"]["sessions"]) == min(len(focus), cfg.MAX_FOCUS_AREAS)
     drills = [d for s in result["plan"]["sessions"] for d in s["drills"]]
     assert all(f"{d['source']}, p. {d['page']}" in result["sources"] for d in drills)
-    flagged = {d["name"]: d["unverified_numbers"] for d in drills if d["unverified_numbers"]}
-    print(name, result["model"], result["seconds"], "s", len(drills), "drills; unstated numbers:", flagged)
+    flagged = {
+        d["name"]: d["unverified_numbers"] for d in drills if d["unverified_numbers"]
+    }
+    print(
+        name,
+        result["model"],
+        result["seconds"],
+        "s",
+        len(drills),
+        "drills; unstated numbers:",
+        flagged,
+    )

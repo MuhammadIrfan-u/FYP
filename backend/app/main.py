@@ -42,13 +42,13 @@ from app.services.pitch_homography import (
     load_calibration,
     save_calibration,
 )
+from app.services.player_plans import router as player_plans_router
 from app.services.team_possession import (
     TeamPossessionTracker,
     get_or_create_session_tracker,
     reset_session_tracker,
 )
-from app.services.player_plans import router as player_plans_router
-from app.services.tiled_inference import WIDE_ASPECT, detect_frame
+from app.services.tiled_inference import detect_frame
 from app.services.video_annotator import (
     create_annotation_job,
     get_job_status,
