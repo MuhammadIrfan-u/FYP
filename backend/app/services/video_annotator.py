@@ -1609,59 +1609,13 @@ def run_chunked_annotation_worker(
                         except Exception as draw_err:  # noqa: BLE001
                             logger.warning(f"Pass line drawing exception: {draw_err}")
 
-                    header_h = draw_hud_header(
-                        frame,
-                        chunk_idx=chunk_idx,
-                        total_chunks=total_chunks,
-                        start_sec=chunk_start_sec,
-                        end_sec=chunk_start_sec + (frames_in_this_chunk / fps),
-                        counts=counts,
-                    )
+                    # Chunk header, team strip and scoreboard are shown in the
+                    # frontend Match Stats panel, so only the bottom band is drawn.
                     if not passes_only:
-                        hud_state = latest_state
-                        if reference is not None and latest_state:
-                            # Team strip: possession + passes from the event log.
-                            hud_state = reference.team_strip(
-                                latest_state, frame_idx / fps
-                            )
-                        elif analytics_state and latest_state:
-                            # Show pitch-based possession/passes in the team strip.
-                            hud_state = dict(latest_state)
-                            hud_state["possession_percent"] = analytics_state[
-                                "possession_percent"
-                            ]
-                            hud_state["teams"] = [
-                                {
-                                    **t,
-                                    "passes": analytics.passes_completed.get(
-                                        t["team_id"], 0
-                                    ),
-                                    "losses": analytics.turnovers.get(t["team_id"], 0),
-                                }
-                                for t in latest_state.get("teams", [])
-                            ]
-                            hud_state["carrier"] = None
-                            hud_state["status"] = (
-                                "holding"
-                                if analytics_state.get("carrier")
-                                else "in_transit"
-                            )
-                        draw_possession_hud(frame, hud_state, top_offset=header_h)
-
                         teams_state = {
                             t["team_id"]: t
                             for t in (latest_state or {}).get("teams", [])
                         }
-                        if analytics is not None:
-                            strip_h = max(26, int(height * 0.05))
-                            draw_scoreboard(
-                                frame,
-                                analytics_state,
-                                teams_state,
-                                header_h + strip_h,
-                                show_fouls=foul_detect_fn is not None
-                                or reference is not None,
-                            )
 
                         map_panel = np.empty((band_h, map_panel_w, 3), np.uint8)
                         draw_minimap_panel(

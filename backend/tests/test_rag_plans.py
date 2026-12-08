@@ -20,7 +20,7 @@ from player_analysis import analyse  # noqa: E402
 from player_data import PlayerNotFound, find_player  # noqa: E402
 from rag import Chunk  # noqa: E402
 
-SQUAD = json.loads(cfg.SEED_FILE.read_text(encoding="utf-8"))
+SQUAD = json.loads((Path(__file__).parent / "fixtures" / "players_seed.json").read_text(encoding="utf-8"))
 live = pytest.mark.skipif(os.environ.get("RAG_LIVE") != "1", reason="set RAG_LIVE=1")
 
 

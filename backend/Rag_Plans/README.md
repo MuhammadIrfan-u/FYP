@@ -4,8 +4,8 @@ Player name -> match stats -> weak areas -> passages from the coaching PDFs -> t
 It uses only the player tables and the knowledge set, not any video-model output.
 
 ## Setup
-1. Supabase: paste `supabase_players.sql` into the SQL Editor and run it.
-   Until then the app shows the same demo squad from `data/players_seed.json` and says so.
+1. Supabase: create the `players` and `player_match_stats` tables (columns below) and fill them
+   with real player data. If they cannot be read, the page shows a warning and an empty list.
 2. Build the embeddings: `..\venv\Scripts\python plan_ingest.py`
 3. Start the backend and frontend; open the **Training Plans** tab.
 
@@ -18,7 +18,7 @@ CLI: `..\venv\Scripts\python planner.py "Ayaan Malik"`
   interceptions, ball_losses
 
 ## Notes
-- All players and stats are fictional demo data (`data/make_seed.py` regenerates them).
+- `backend/tests/fixtures/players_seed.json` is a fictional squad used only by the tests.
 - Benchmarks in `player_analysis.py` are project conventions, not measured league norms.
 - Knowledge set: FIFA Training Centre session plans from fifatrainingcentre.com (check FIFA's
   terms before redistributing them). Fitness, pressing, chance creation and
