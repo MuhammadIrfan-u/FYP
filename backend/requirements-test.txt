@@ -15,3 +15,6 @@ scipy>=1.11.0
 
 # Required by backend/Rag_Passes_Drill/config.py (RAG unit tests).
 python-dotenv>=1.0.0
+
+# Required by backend/Rag_Passes_Drill/rag.py (LLM provider-chain tests).
+google-genai>=1.0
