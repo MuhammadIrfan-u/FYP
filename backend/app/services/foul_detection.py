@@ -1,6 +1,6 @@
 """Foul detection from the separate foul YOLO model (``fouldetection.pt``).
 
-The foul model is a 5-epoch YOLOv8n that looks at one frame at a time, with three
+The foul model is a 60-epoch YOLO26m that looks at one frame at a time, with three
 classes:
 
 * ``foul`` - the contact itself (usually a box around both players),

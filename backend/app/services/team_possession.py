@@ -68,6 +68,61 @@ OUTLIER_MIN_PLAYERS = 6
 TEAM_IDS = (1, 2)
 OUTLIER_TEAM_ID = 0
 
+# --- match officials from kit colour ---------------------------------------
+# Models without referee classes (playermodel.pt) label officials "player".
+# Per frame, the k=3 pass isolates small odd-coloured clusters (goalkeepers and
+# officials). Colours clearly unlike both team kits (further from each team
+# than the teams are from each other) are remembered as "odd kits". A kit
+# becomes the officials' kit when it is seen often AND either two people wear
+# it at once (referee + assistant) or it is mostly away from the goals
+# (goalkeepers stay near their goal box). Players in that kit are then
+# relabelled ``referee`` / ``assistant_referee``.
+SPLIT_OFFICIALS_BY_COLOUR: bool = (
+    model_config.ACTIVE_MODEL_FILENAME not in model_config.MODELS_WITH_OFFICIALS
+)
+OFFICIAL_KIT_MATCH = 12.0  # weighted-Lab distance to count as the same kit
+OFFICIAL_MIN_SIGHTINGS = 8
+OFFICIAL_MIN_PAIR_FRAMES = 3  # frames with 2+ people in the kit
+OFFICIAL_AWAY_SHARE = 0.6  # share of sightings away from the goals
+OFFICIAL_CENTRAL_X = (0.3, 0.7)  # "away from the goals" when no goal box is seen
+GOAL_NEAR_WIDTHS = 3.0  # within this many goal widths of a goal box = near it
+OFFICIAL_TEAM_GAP = 0.9  # kit must be this x the team-to-team distance from both
+ASSISTANT_EDGE_Y = (0.22, 0.9)  # feet above/below this (frame share) = touchline
+
+
+def _near_goal(det: dict[str, Any], goals: list[dict[str, Any]]) -> bool:
+    """Feet near a detected goal box (or near the frame ends if none is seen)."""
+    fx = float(det.get("x", 0)) + float(det.get("w", 0)) / 2
+    fy = float(det.get("y", 0)) + float(det.get("h", 0))
+    if not goals:
+        return not OFFICIAL_CENTRAL_X[0] * 100 <= fx <= OFFICIAL_CENTRAL_X[1] * 100
+    for g in goals:
+        gx = float(g["x"]) + float(g["w"]) / 2
+        gy = float(g["y"]) + float(g["h"])
+        reach = GOAL_NEAR_WIDTHS * max(float(g["w"]), 1.0)
+        if math.hypot(fx - gx, fy - gy) <= reach:
+            return True
+    return False
+
+
+class _OddKit:
+    __slots__ = ("away", "lab", "pair_frames", "sightings")
+
+    def __init__(self, lab: np.ndarray):
+        self.lab = np.asarray(lab, dtype=np.float64)
+        self.sightings = 0
+        self.away = 0
+        self.pair_frames = 0
+
+    @property
+    def is_official(self) -> bool:
+        if self.sightings < OFFICIAL_MIN_SIGHTINGS:
+            return False
+        return (
+            self.pair_frames >= OFFICIAL_MIN_PAIR_FRAMES
+            or self.away / self.sightings >= OFFICIAL_AWAY_SHARE
+        )
+
 
 # ---------------------------------------------------------------------------
 # Colour helpers
@@ -511,6 +566,10 @@ class TeamPossessionTracker:
             self.goal_source_video: str | None = None
             # Fouls from the separate foul model (enabled once it sends boxes).
             self.foul_detector = FoulDetector()
+            self.split_officials = SPLIT_OFFICIALS_BY_COLOUR
+            self.odd_kits: list[_OddKit] = []
+            self._colour_cache: dict[int, dict[str, Any] | None] = {}
+            self.officials_seen = 0
 
     def set_goal_mouths(
         self, goal_mouths: list[GoalMouth] | None, source_video: str | None = None
@@ -519,6 +578,110 @@ class TeamPossessionTracker:
         with self._lock:
             self.goal_detector.set_goal_mouths(goal_mouths)
             self.goal_source_video = source_video
+
+    # -- match officials --------------------------------------------------
+
+    def official_kits(self) -> list[_OddKit]:
+        return [k for k in self.odd_kits if k.is_official]
+
+    def _odd_kit_for(self, lab: np.ndarray) -> _OddKit | None:
+        best, best_d = None, OFFICIAL_KIT_MATCH
+        for kit in self.odd_kits:
+            d = lab_distance(lab, kit.lab)
+            if d < best_d:
+                best, best_d = kit, d
+        return best
+
+    def _far_from_teams(self, lab: np.ndarray) -> bool:
+        """A colour clearly unlike both team kits (not a team kit in odd light)."""
+        if self.team_centroids is None:
+            return False  # teams unknown yet: cannot tell officials apart
+        teams_apart = lab_distance(self.team_centroids[0], self.team_centroids[1])
+        gap = max(1.4 * MIN_OUTLIER_SEPARATION, OFFICIAL_TEAM_GAP * teams_apart)
+        return all(lab_distance(lab, c) >= gap for c in self.team_centroids)
+
+    def _is_official_colour(self, lab: np.ndarray) -> bool:
+        kit = self._odd_kit_for(lab)
+        if kit is None or not kit.is_official or not self._far_from_teams(kit.lab):
+            return False
+        d_kit = lab_distance(lab, kit.lab)
+        return all(d_kit < 0.6 * lab_distance(lab, c) for c in self.team_centroids)
+
+    def separate_officials(
+        self, frame_bgr: np.ndarray, detections: list[dict[str, Any]]
+    ) -> int:
+        """Relabel players wearing the officials' kit as referees (in place).
+
+        Safe to call more than once per frame (e.g. before pass detection and
+        again from ``process_frame``): relabelled boxes are no longer players
+        and the learning step runs once per detection list. Returns how many
+        detections were relabelled now.
+        """
+        if not self.split_officials or frame_bgr is None:
+            return 0
+        with self._lock:
+            players = [
+                d
+                for d in detections
+                if str(d.get("class", "")).lower().strip() in PLAYER_CLASSES
+            ]
+            if not players:
+                return 0
+            if all(d.get("officials_checked") for d in players):
+                return 0  # this frame was already handled
+            self._colour_cache = {}
+            profile = estimate_pitch_profile(frame_bgr, detections)
+            if profile is not None:
+                self.pitch_profile = profile
+            colours = [
+                extract_player_jersey_color(frame_bgr, d, self.pitch_profile)
+                for d in players
+            ]
+            for d, c in zip(players, colours, strict=True):
+                self._colour_cache[id(d)] = c
+                d["officials_checked"] = True
+
+            goals = [
+                d
+                for d in detections
+                if str(d.get("class", "")).lower().strip() == model_config.GOAL_CLASS
+            ]
+            # Learn: odd colours of this frame (k=3 outliers) -> odd kits.
+            valid = [i for i, c in enumerate(colours) if c is not None]
+            labs = [np.asarray(colours[i]["lab"], dtype=np.float64) for i in valid]
+            if len(labs) >= OUTLIER_MIN_PLAYERS:
+                cluster = cluster_two_teams_from_colors(labs)
+                per_kit: Counter = Counter()
+                for j in cluster["outlier_indices"]:
+                    i = valid[j]
+                    if not self._far_from_teams(labs[j]):
+                        continue  # a team kit in odd light, not a new kit
+                    kit = self._odd_kit_for(labs[j])
+                    if kit is None:
+                        kit = _OddKit(labs[j])
+                        self.odd_kits.append(kit)
+                    kit.lab = 0.9 * kit.lab + 0.1 * labs[j]
+                    kit.sightings += 1
+                    if not _near_goal(players[i], goals):
+                        kit.away += 1
+                    per_kit[id(kit)] += 1
+                for kit in self.odd_kits:
+                    if per_kit.get(id(kit), 0) >= 2:
+                        kit.pair_frames += 1
+
+            # Apply: anyone in an officials' kit is not a player.
+            moved = 0
+            for i, lab in zip(valid, labs, strict=True):
+                if not self._is_official_colour(lab):
+                    continue
+                d = players[i]
+                foot_y = (float(d.get("y", 0)) + float(d.get("h", 0))) / 100
+                edge = foot_y < ASSISTANT_EDGE_Y[0] or foot_y > ASSISTANT_EDGE_Y[1]
+                d["class"] = "assistant_referee" if edge else "referee"
+                d["official_by_colour"] = True
+                moved += 1
+            self.officials_seen += moved
+            return moved
 
     # -- team assignment --------------------------------------------------
 
@@ -809,18 +972,26 @@ class TeamPossessionTracker:
             if timestamp is not None:
                 self.last_timestamp = float(timestamp)
 
+            self.separate_officials(frame_bgr, detections)
             players = [
                 d
                 for d in detections
                 if str(d.get("class", "")).lower().strip() in PLAYER_CLASSES
             ]
 
-            profile = estimate_pitch_profile(frame_bgr, detections)
-            if profile is not None:
-                self.pitch_profile = profile
-
+            cached = self._colour_cache
+            if not (
+                players
+                and all(d.get("officials_checked") and id(d) in cached for d in players)
+            ):
+                profile = estimate_pitch_profile(frame_bgr, detections)
+                if profile is not None:
+                    self.pitch_profile = profile
+                cached = {}
             colors = [
-                extract_player_jersey_color(frame_bgr, d, self.pitch_profile)
+                cached[id(d)]
+                if id(d) in cached
+                else extract_player_jersey_color(frame_bgr, d, self.pitch_profile)
                 for d in players
             ]
             valid_idx = [i for i, c in enumerate(colors) if c is not None]

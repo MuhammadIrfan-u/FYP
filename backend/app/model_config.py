@@ -4,7 +4,11 @@ Kept in one place because swapping the model touches inference size, the class
 names every service filters on, and the per-class confidence defaults - which
 were previously hardcoded in seven files.
 
-The active model is ``improve_model_best.pt`` (tried first; see below). The
+The active model is ``playermodel.pt`` (YOLO26m, 60 epochs at 640; classes
+``football``, ``football goal``, ``player``). It has no referee classes, so match
+officials come out as ``player`` and are split off by shirt colour in
+``team_possession`` (see ``SPLIT_OFFICIALS_BY_COLOUR``). ``improve_model_best.pt``
+is the next fallback. The
 standalone passing drills are the exception and always use ``best_5.pt``. The
 ``best_5`` files (classes ``football``, ``football goal``, ``player``,
 ``player with ball``) are the fallbacks:
@@ -39,12 +43,14 @@ ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 DEFAULT_MODEL_FILENAMES: tuple[str, ...] = (
     # Main detector for the whole app (match analysis, passes, goals, live API).
     # The standalone passing drills load best_5.pt on their own (drills/).
+    "playermodel.pt",
     "improve_model_best.pt",
     "best_5.pt",
     "best_5.onnx",
 )
 
 MODEL_INPUT_SIZES: dict[str, int] = {
+    "playermodel.pt": 640,  # training size (train_args imgsz: 640)
     "best_5.pt": 640,  # training size (train_args imgsz: 640)
     "best_5.onnx": 480,  # static export: input [1, 3, 480, 480]
     "improve_model_best.pt": 640,  # training size (args.yaml imgsz: 640)
@@ -151,6 +157,16 @@ FALLBACK_CLASS_NAMES: dict[int, str] = {
 describes itself."""
 
 
+MODELS_WITH_OFFICIALS: frozenset[str] = frozenset({"improve_model_best.pt"})
+"""Model files that label referees themselves; all others get the colour split."""
+
+
+def model_has_officials(names: dict[int, str] | list[str] | None) -> bool:
+    """Whether a detector labels referees itself (else they are split by colour)."""
+    values = names.values() if isinstance(names, dict) else (names or [])
+    return any(str(n).lower().strip() in OFFICIAL_CLASSES for n in values)
+
+
 def empty_class_counts() -> dict[str, int]:
     """A fresh per-class counter seeded with the classes we expect."""
     return dict.fromkeys(COUNTED_CLASSES, 0)
@@ -165,7 +181,7 @@ def is_official(cls_name: str) -> bool:
 
 
 # --- foul detection model ----------------------------------------------------
-# A second, separate YOLOv8n detector (``fouldetection.pt``, trained 5 epochs at
+# A second, separate YOLO26m detector (``fouldetection.pt``, trained 60 epochs at
 # 640) that runs alongside the main model. Its classes are kept apart from the
 # main model's on purpose: they are never players, officials, balls or goals, so
 # foul boxes can never reach team clustering, possession, passes or goals.

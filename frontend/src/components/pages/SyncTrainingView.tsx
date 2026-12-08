@@ -586,9 +586,7 @@ export const SyncTrainingView: React.FC = () => {
     try {
       showToast('Merge finished — adding it to your sessions...');
       const file = await fetchVideoAsFile(job.merged_video_url, job.merged_filename);
-      const title = job.reference_pair
-        ? `Merged ${job.reference_pair} (logged events)`
-        : 'Merged Camera 1 + Camera 2';
+      const title = 'Merged Camera 1 + Camera 2';
       const res = await uploadFootballVideo(file, title);
       if (res.success) {
         showToast(
@@ -1711,20 +1709,6 @@ export const SyncTrainingView: React.FC = () => {
                 <Layers className="w-4 h-4 text-[#262626]" />
                 <h3 className="text-sm font-bold text-[#242424]">Overlap the two cameras</h3>
               </div>
-              {syncResult.reference_pair && (
-                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-[#ECFEFF] border border-[#A5F3FC] text-[11px] text-[#155E75]">
-                  <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                  <span>
-                    Recognised camera pair <strong>{syncResult.reference_pair.id}</strong> (matched by file
-                    hash). Its merged video will use the saved event log for passes, goals, fouls and
-                    possession.
-                    {syncResult.reference_pair.layout
-                      ? ' The overlap is pre-filled from the last merge.'
-                      : ''}{' '}
-                    You still place the pitch landmarks and goals as usual.
-                  </span>
-                </div>
-              )}
               <p className="text-xs text-[#858585] leading-relaxed">
                 Drag <strong className="text-[#242424]">Camera 2</strong> onto Camera 1 until the part of the
                 pitch both cameras see lines up (lower the transparency to compare). That shared strip
