@@ -1,19 +1,14 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
-  Cpu,
   Download,
   Upload,
   RefreshCw,
-  Sliders,
   Play,
   Film,
   Layers,
-  Sparkles,
   CheckCircle2,
-  ChevronRight,
   Clock,
   Video,
-  RotateCcw,
   Users,
   ShieldAlert,
   ArrowRightLeft,
@@ -29,6 +24,8 @@ import { TacticalVideoPlayer } from '@/components/common/TacticalVideoPlayer';
 import { PitchCalibrationModal } from '@/components/common/PitchCalibrationModal';
 import { GoalLandmarkModal } from '@/components/common/GoalLandmarkModal';
 import { MatchStatsPanel } from '@/components/common/MatchStatsPanel';
+import { LiveStatsPanel } from '@/components/analysis/LiveStatsPanel';
+import { DetectionSettingsPanel } from '@/components/analysis/DetectionSettingsPanel';
 import {
   DetectionBox,
   FoulEvent,
@@ -467,6 +464,94 @@ export const AnalysisView: React.FC = () => {
     showToast('Exported YOLO detections to JSON.');
   };
 
+  // Stats for the Match Stats panel: the same numbers the backend draws on the video.
+  const hudStats = useMemo(() => {
+    const job = analysisMode === 'chunked' ? activeBackgroundJob : null;
+    const chunks = job?.chunks ?? [];
+    const chunk = chunks.length
+      ? chunks[playFullVideo ? chunks.length - 1 : Math.min(selectedChunkIndex, chunks.length - 1)]
+      : null;
+
+    let segmentLabel: string;
+    if (analysisMode === 'live') {
+      segmentLabel = isPlaying ? 'Live frame analysis' : 'Press play to start live analysis';
+    } else if (!job) {
+      segmentLabel = 'No analysis yet';
+    } else if (!chunk) {
+      segmentLabel = 'Annotating the first 5s chunk…';
+    } else if (playFullVideo) {
+      segmentLabel = `Full video · ${chunks.length}/${job.total_chunks} chunks`;
+    } else {
+      segmentLabel = `5s chunk ${chunk.chunk_index + 1}/${job.total_chunks} · ${chunk.start_time.toFixed(1)}s – ${chunk.end_time.toFixed(1)}s`;
+    }
+
+    const c = chunk?.counts ?? {};
+    const counts =
+      analysisMode === 'chunked'
+        ? {
+            player: c['player'] ?? 0,
+            football: c['football'] ?? c['ball'] ?? 0,
+            goal: c['football goal'] ?? c['goal'] ?? 0,
+            referee: c['referee'] ?? 0,
+            assistant_referee: c['assistant_referee'] ?? 0,
+          }
+        : {
+            player: liveClassCounts.player,
+            football: liveClassCounts.football,
+            goal: liveClassCounts['football goal'],
+            referee: liveClassCounts.referee,
+            assistant_referee: liveClassCounts.assistant_referee,
+          };
+
+    const ms = job?.match_stats ?? null;
+    const teams = possessionView?.teams ?? null;
+    const fromTeams = (f: (t: TeamClusterInfo) => number) => ({
+      team_1: teams?.find((t) => t.team_id === 1) ? f(teams.find((t) => t.team_id === 1)!) : 0,
+      team_2: teams?.find((t) => t.team_id === 2) ? f(teams.find((t) => t.team_id === 2)!) : 0,
+    });
+
+    const carrier = possessionView?.carrier;
+    const ballStatus =
+      carrier && carrier.track_id != null
+        ? `${carrier.team_label} #${carrier.track_id} has the ball`
+        : possessionView?.status === 'in_transit'
+        ? 'Ball in transit'
+        : counts.football > 0
+        ? 'Ball detected — no carrier yet'
+        : 'Searching for the ball';
+
+    return {
+      segmentLabel,
+      sourceLabel: possessionView?.source ?? (analysisMode === 'chunked' ? '5s Chunked' : 'Live'),
+      counts,
+      teams,
+      score: ms?.score ?? possessionView?.score ?? ZERO_SCORE,
+      possession: ms
+        ? { team_1: ms.teams.team_1.possession_percent, team_2: ms.teams.team_2.possession_percent }
+        : fromTeams((t) => t.possession_percent),
+      passes: ms
+        ? { team_1: ms.teams.team_1.passes_completed, team_2: ms.teams.team_2.passes_completed }
+        : fromTeams((t) => t.passes),
+      losses: ms
+        ? { team_1: ms.teams.team_1.turnovers, team_2: ms.teams.team_2.turnovers }
+        : fromTeams((t) => t.losses),
+      fouls: ms?.fouls
+        ? { team_1: ms.fouls.team_1, team_2: ms.fouls.team_2 }
+        : possessionView?.foulsEnabled
+        ? possessionView.foulCounts
+        : null,
+      ballStatus,
+    };
+  }, [
+    analysisMode,
+    activeBackgroundJob,
+    playFullVideo,
+    selectedChunkIndex,
+    isPlaying,
+    liveClassCounts,
+    possessionView,
+  ]);
+
   // Compute average confidence
   const avgConfidence = liveDetections.length > 0
     ? (
@@ -534,15 +619,15 @@ export const AnalysisView: React.FC = () => {
       </div>
 
       {/* Play Video banner prompt */}
-      {!isPlaying && (
-        <div className="p-3.5 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0] flex items-center justify-between text-xs text-[#166534]">
+      {analysisMode === 'live' && !isPlaying && (
+        <div className="p-3.5 rounded-2xl bg-[#FAF8F4] border border-[#E8E3D8] flex items-center justify-between text-xs text-[#404040]">
           <div className="flex items-center gap-2.5">
-            <Play className="w-4 h-4 fill-[#16A34A] text-[#16A34A] shrink-0" />
+            <Play className="w-4 h-4 fill-[#262626] text-[#262626] shrink-0" />
             <span className="font-medium">
               Click <strong>Play Video</strong> on the player below to start real-time YOLO frame analysis with synchronized class detection.
             </span>
           </div>
-          <span className="text-[11px] font-mono font-bold text-[#15803D] hidden sm:inline">
+          <span className="text-[11px] font-mono font-bold text-[#858585] hidden sm:inline">
             YOLOv11 • {modelName}
           </span>
         </div>
@@ -575,7 +660,7 @@ export const AnalysisView: React.FC = () => {
                 }}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                   analysisMode === 'chunked'
-                    ? 'bg-[#16A34A] text-white shadow-2xs'
+                    ? 'bg-[#262626] text-white shadow-2xs'
                     : 'text-[#666666] hover:text-[#242424]'
                 }`}
               >
@@ -757,7 +842,7 @@ export const AnalysisView: React.FC = () => {
                   <button
                     onClick={() => handleTriggerBackgroundAnnotation()}
                     disabled={isReannotating}
-                    className="px-5 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer shadow-xs"
+                    className="px-5 py-2.5 rounded-xl bg-[#262626] hover:bg-[#171717] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer shadow-xs"
                   >
                     <Film className="w-4 h-4 fill-white" />
                     <span>Start 5s Background Annotation</span>
@@ -824,7 +909,7 @@ export const AnalysisView: React.FC = () => {
                   <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl p-4 shadow-2xs space-y-3">
                     <div className="flex items-center justify-between pb-2 border-b border-[#E8E3D8]">
                       <div className="flex items-center gap-2">
-                        <Film className="w-4 h-4 text-[#16A34A]" />
+                        <Film className="w-4 h-4 text-[#262626]" />
                         <h4 className="text-xs font-bold uppercase tracking-wider text-[#242424]">
                           5-Second Subvideo Segments ({activeBackgroundJob.chunks.length}/{activeBackgroundJob.total_chunks})
                         </h4>
@@ -846,7 +931,7 @@ export const AnalysisView: React.FC = () => {
                             }}
                             className={`p-2.5 rounded-xl text-left transition-all border cursor-pointer ${
                               isCurrent
-                                ? 'bg-[#16A34A] text-white border-[#15803D] shadow-xs'
+                                ? 'bg-[#262626] text-white border-[#171717] shadow-xs'
                                 : 'bg-white hover:bg-[#F5F2EB] text-[#242424] border-[#E8E3D8]'
                             }`}
                           >
@@ -882,392 +967,41 @@ export const AnalysisView: React.FC = () => {
           )}
         </div>
 
-        {/* RIGHT COLUMN: Detected Classes, Model Confidence & Controls */}
-        <div className="xl:col-span-4 space-y-5">
-          {/* A. DETECTED CLASSES CARD */}
-          <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl p-5 shadow-2xs">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E8E3D8]">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#242424] flex items-center gap-2">
-                <Cpu className="w-4 h-4 text-[#262626]" />
-                <span>Detected Classes</span>
-              </h4>
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#262626] text-white font-mono font-bold">
-                {liveDetections.length} Total
-              </span>
-            </div>
+        {/* RIGHT COLUMN: match stats first, detection settings below */}
+        <div className="xl:col-span-4 space-y-5 xl:sticky xl:top-16">
+          <LiveStatsPanel {...hudStats} />
 
-            <p className="text-[11px] text-[#858585] mt-2 mb-3">
-              Predictions from trained YOLO model (<strong className="text-[#242424]">{modelName}</strong>) updated dynamically with video playback.
-            </p>
-
-            <div className="divide-y divide-[#E8E3D8] text-xs">
-              {/* 1. Players */}
-              <div className="py-3 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-3.5 h-3.5 rounded-full bg-[#2563EB] shadow-xs" />
-                  <div>
-                    <span className="font-bold text-[#242424] block">Players</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-black text-lg text-[#2563EB]">
-                    {liveClassCounts.player}
-                  </span>
-                </div>
-              </div>
-
-              {/* 2. Football */}
-              <div className="py-3 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-3.5 h-3.5 rounded-full bg-[#D97706] shadow-xs" />
-                  <div>
-                    <span className="font-bold text-[#242424] block">Football</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-black text-lg text-[#D97706]">
-                    {liveClassCounts.football}
-                  </span>
-                </div>
-              </div>
-
-              {/* 3. Football Goal */}
-              <div className="py-3 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-3.5 h-3.5 rounded-full bg-[#DC2626] shadow-xs" />
-                  <div>
-                    <span className="font-bold text-[#242424] block">Football Goal</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-black text-lg text-[#DC2626]">
-                    {liveClassCounts['football goal']}
-                  </span>
-                </div>
-              </div>
-
-              {/* 4-5. Match officials (drawn, never counted as players) */}
-              {(
-                [
-                  ['referee', 'Referee'],
-                  ['assistant_referee', 'Assistant Referee'],
-                ] as const
-              ).map(([key, label]) => (
-                <div key={key} className="py-3 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-3.5 h-3.5 rounded-full bg-[#0891B2] shadow-xs" />
-                    <div>
-                      <span className="font-bold text-[#242424] block">{label}</span>
-                    </div>
-                  </div>
-                  <span className="font-mono font-black text-lg text-[#0891B2]">
-                    {liveClassCounts[key]}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* B. CLASS-SPECIFIC CONFIDENCE FILTERS */}
-          <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl p-5 shadow-2xs space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E8E3D8]">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#242424] flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-[#262626]" />
-                <span>Class Confidence Thresholds</span>
-              </h4>
-              <button
-                onClick={() => {
-                  setClassConfidences({
-                    football: 0.3,
-                    'football goal': 0.35,
-                    player: 0.25,
-                    referee: 0.25,
-                    assistant_referee: 0.25,
-                  });
-                  showToast(
-                    'Reset to recommended thresholds (Goal 35%, Football 30%, Player 25%, Referees 25%)'
-                  );
-                }}
-                className="flex items-center gap-1 text-[11px] text-[#858585] hover:text-[#242424] font-medium cursor-pointer transition-colors"
-                title="Reset to recommended baseline"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset Defaults</span>
-              </button>
-            </div>
-
-            <p className="text-[11px] text-[#858585] leading-relaxed">
-              Fine-tune separate detection thresholds per class. Candidate detections below their specific threshold are immediately discarded.
-            </p>
-
-            <div className="space-y-3.5">
-              {/* 1. Football Goal */}
-              <div className="p-3 rounded-xl bg-white border border-[#E8E3D8] space-y-1.5 shadow-2xs">
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#DC2626]" />
-                    <span className="font-bold text-[#242424]">Football Goal</span>
-                    <span className="text-[10px] text-[#858585]">Class 2</span>
-                  </div>
-                  <span className="font-mono font-bold text-xs text-[#DC2626] bg-[#DC2626]/10 px-2 py-0.5 rounded">
-                    {Math.round((classConfidences['football goal'] ?? 0.35) * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0.05"
-                  max="0.95"
-                  step="0.05"
-                  value={classConfidences['football goal'] ?? 0.35}
-                  onChange={(e) => updateClassConfidence('football goal', parseFloat(e.target.value))}
-                  className="w-full accent-[#DC2626] h-1.5 bg-[#E8E3D8] rounded-lg cursor-pointer"
-                />
-                <div className="flex justify-between text-[10px] text-[#858585] font-mono">
-                  <span>5% (Permissive)</span>
-                  <span className="font-semibold text-[#DC2626]">Recommended: 35%</span>
-                  <span>95% (Strict)</span>
-                </div>
-              </div>
-
-              {/* 2. Football */}
-              <div className="p-3 rounded-xl bg-white border border-[#E8E3D8] space-y-1.5 shadow-2xs">
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#D97706]" />
-                    <span className="font-bold text-[#242424]">Football (Ball)</span>
-                    <span className="text-[10px] text-[#858585]">Class 1</span>
-                  </div>
-                  <span className="font-mono font-bold text-xs text-[#D97706] bg-[#D97706]/10 px-2 py-0.5 rounded">
-                    {Math.round((classConfidences['football'] ?? 0.3) * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0.05"
-                  max="0.95"
-                  step="0.05"
-                  value={classConfidences['football'] ?? 0.3}
-                  onChange={(e) => updateClassConfidence('football', parseFloat(e.target.value))}
-                  className="w-full accent-[#D97706] h-1.5 bg-[#E8E3D8] rounded-lg cursor-pointer"
-                />
-                <div className="flex justify-between text-[10px] text-[#858585] font-mono">
-                  <span>5% (Permissive)</span>
-                  <span className="font-semibold text-[#D97706]">Recommended: 30%</span>
-                  <span>95% (Strict)</span>
-                </div>
-              </div>
-
-              {/* 3. Player */}
-              <div className="p-3 rounded-xl bg-white border border-[#E8E3D8] space-y-1.5 shadow-2xs">
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB]" />
-                    <span className="font-bold text-[#242424]">Player</span>
-                    <span className="text-[10px] text-[#858585]">Class 3</span>
-                  </div>
-                  <span className="font-mono font-bold text-xs text-[#2563EB] bg-[#2563EB]/10 px-2 py-0.5 rounded">
-                    {Math.round((classConfidences['player'] ?? 0.25) * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0.05"
-                  max="0.95"
-                  step="0.05"
-                  value={classConfidences['player'] ?? 0.25}
-                  onChange={(e) => updateClassConfidence('player', parseFloat(e.target.value))}
-                  className="w-full accent-[#2563EB] h-1.5 bg-[#E8E3D8] rounded-lg cursor-pointer"
-                />
-                <div className="flex justify-between text-[10px] text-[#858585] font-mono">
-                  <span>5% (Permissive)</span>
-                  <span className="font-semibold text-[#2563EB]">Recommended: 25%</span>
-                  <span>95% (Strict)</span>
-                </div>
-              </div>
-
-              {/* 4-5. Match officials */}
-              {(
-                [
-                  ['referee', 'Referee', 'Class 4'],
-                  ['assistant_referee', 'Assistant Referee', 'Class 0'],
-                ] as const
-              ).map(([key, label, sub]) => (
-                <div key={key} className="p-3 rounded-xl bg-white border border-[#E8E3D8] space-y-1.5 shadow-2xs">
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#0891B2]" />
-                      <span className="font-bold text-[#242424]">{label}</span>
-                      <span className="text-[10px] text-[#858585]">{sub}</span>
-                    </div>
-                    <span className="font-mono font-bold text-xs text-[#0891B2] bg-[#0891B2]/10 px-2 py-0.5 rounded">
-                      {Math.round((classConfidences[key] ?? 0.25) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.05"
-                    max="0.95"
-                    step="0.05"
-                    value={classConfidences[key] ?? 0.25}
-                    onChange={(e) => updateClassConfidence(key, parseFloat(e.target.value))}
-                    className="w-full accent-[#0891B2] h-1.5 bg-[#E8E3D8] rounded-lg cursor-pointer"
-                  />
-                  <div className="flex justify-between text-[10px] text-[#858585] font-mono">
-                    <span>5% (Permissive)</span>
-                    <span className="font-semibold text-[#0891B2]">Recommended: 25%</span>
-                    <span>95% (Strict)</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-2 border-t border-[#E8E3D8]">
-              <button
-                onClick={() => {
-                  setAnalysisMode('chunked');
-                  handleTriggerBackgroundAnnotation();
-                }}
-                disabled={isReannotating}
-                className="w-full py-2.5 px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 text-white text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isReannotating ? 'animate-spin' : ''}`} />
-                <span>
-                  {isReannotating ? 'Rendering 5s Subvideos...' : 'Apply & Render 5s Subvideos'}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* C. MODEL CONFIDENCE & CONTROLS */}
-          <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl p-5 shadow-2xs space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E8E3D8]">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#242424] flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-[#262626]" />
-                <span>Model Confidence</span>
-              </h4>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#16A34A]/10 text-[#16A34A] font-bold border border-[#16A34A]/30">
-                ACTIVE
-              </span>
-            </div>
-
-            {/* Circular Confidence Meter */}
-            <div className="flex items-center justify-center py-1">
-              <div className="relative w-32 h-32 flex items-center justify-center">
-                <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="transparent"
-                    stroke="#E8E3D8"
-                    strokeWidth="8"
-                  />
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="transparent"
-                    stroke="#262626"
-                    strokeWidth="8"
-                    strokeDasharray="251"
-                    strokeDashoffset={`${251 - (251 * parseFloat(avgConfidence)) / 100}`}
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="text-xl font-black text-[#242424]">
-                    {avgConfidence}%
-                  </span>
-                  <span className="text-[9px] text-[#858585] font-semibold">
-                    Mean Confidence
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Threshold Slider */}
-            <div className="space-y-1.5 pt-2 border-t border-[#E8E3D8]">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#858585]">Confidence Threshold:</span>
-                <span className="font-mono font-bold text-[#262626]">
-                  {confidenceThreshold.toFixed(2)}
-                </span>
-              </div>
-              <input
-                type="range"
-                min="0.10"
-                max="0.90"
-                step="0.05"
-                value={confidenceThreshold}
-                onChange={(e) => setConfidenceThreshold(parseFloat(e.target.value))}
-                className="w-full accent-[#262626] h-1.5 bg-[#E8E3D8] rounded-lg cursor-pointer"
-              />
-              <div className="flex justify-between text-[10px] text-[#858585] font-mono">
-                <span>0.10 (High Recall)</span>
-                <span>0.90 (High Precision)</span>
-              </div>
-            </div>
-
-            {/* Specs List */}
-            <div className="space-y-2 text-xs pt-2 border-t border-[#E8E3D8]">
-              <div className="flex items-center justify-between text-[#858585]">
-                <span>Trained Model:</span>
-                <span className="font-mono font-bold text-[#242424]">{modelName}</span>
-              </div>
-
-              <div className="flex items-center justify-between text-[#858585]">
-                <span>Architecture:</span>
-                <span className="font-semibold text-[#242424]">YOLOv11 Detection</span>
-              </div>
-
-              <div className="flex items-center justify-between text-[#858585]">
-                <span>Frame Latency:</span>
-                <span className="font-mono font-bold text-[#16A34A]">
-                  {inferenceLatency}ms
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between text-[#858585]">
-                <span>Target Resolution:</span>
-                <span className="font-mono text-[#242424]">640x640 / 1080p</span>
-              </div>
-            </div>
-
-            {/* Buttons: Batch Pre-Analysis & Export */}
-            <div className="pt-2 border-t border-[#E8E3D8] space-y-2">
-              <button
-                onClick={handleRunBatchAnalysis}
-                disabled={isBatchAnalyzing}
-                className="w-full py-2.5 px-3 rounded-xl bg-[#262626] hover:bg-[#171717] disabled:bg-[#858585] text-white text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {isBatchAnalyzing ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Analyzing Frames...</span>
-                  </>
-                ) : (
-                  <>
-                    <Film className="w-3.5 h-3.5" />
-                    <span>Analyze Full Video</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                onClick={handleExportJSON}
-                className="w-full py-2 px-3 rounded-xl bg-[#FAF8F4] hover:bg-[#EEEBE3] border border-[#E8E3D8] text-[#404040] text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Detections (JSON)</span>
-              </button>
-
-              {batchProgressMsg && (
-                <div className="p-2 rounded-lg bg-[#EEEBE3] text-[11px] text-[#404040] font-mono text-center">
-                  {batchProgressMsg}
-                </div>
-              )}
-            </div>
-          </div>
+          <DetectionSettingsPanel
+            modelName={modelName}
+            modelStatus={modelStatus}
+            inferenceLatency={inferenceLatency}
+            avgConfidence={avgConfidence}
+            confidenceThreshold={confidenceThreshold}
+            onConfidenceThresholdChange={setConfidenceThreshold}
+            classConfidences={classConfidences}
+            onClassConfidenceChange={updateClassConfidence}
+            onResetDefaults={() => {
+              setClassConfidences({
+                football: 0.3,
+                'football goal': 0.35,
+                player: 0.25,
+                referee: 0.25,
+                assistant_referee: 0.25,
+              });
+              showToast(
+                'Reset to recommended thresholds (Goal 35%, Football 30%, Player 25%, Referees 25%)'
+              );
+            }}
+            onApplyRender={() => {
+              setAnalysisMode('chunked');
+              handleTriggerBackgroundAnnotation();
+            }}
+            isReannotating={isReannotating}
+            onAnalyzeFull={handleRunBatchAnalysis}
+            isBatchAnalyzing={isBatchAnalyzing}
+            batchProgressMsg={batchProgressMsg}
+            onExport={handleExportJSON}
+          />
         </div>
       </div>
 
@@ -1751,80 +1485,6 @@ export const AnalysisView: React.FC = () => {
         )}
       </div>
 
-      {/* 4. KEY MATCH & DETECTION METRICS */}
-      <div className="space-y-4 pt-4 border-t border-[#E8E3D8]">
-        <div className="flex items-center gap-4">
-          <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#858585] whitespace-nowrap">
-            Tactical & Model Metrics
-          </span>
-          <div className="flex-1 h-px bg-[#E8E3D8]" />
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
-          <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-xl p-5 shadow-2xs">
-            <span className="text-xs text-[#858585] font-medium block">
-              Players on Pitch
-            </span>
-            <span className="text-2xl font-black mt-1 block text-[#2563EB]">
-              {liveClassCounts.player}
-            </span>
-            <span className="text-[11px] text-[#858585] mt-1 block">
-              YOLO bounding boxes
-            </span>
-          </div>
-
-          <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-xl p-5 shadow-2xs">
-            <span className="text-xs text-[#858585] font-medium block">
-              Ball Tracking
-            </span>
-            <span className="text-2xl font-black mt-1 block text-[#D97706]">
-              {liveClassCounts.football > 0 ? 'Detected' : 'Searching'}
-            </span>
-            <span className="text-[11px] text-[#858585] mt-1 block">
-              {liveClassCounts.football} active footballs
-            </span>
-          </div>
-
-          <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-xl p-5 shadow-2xs">
-            <span className="text-xs text-[#858585] font-medium block">
-              Goals in View
-            </span>
-            <span className="text-2xl font-black mt-1 block text-[#DC2626]">
-              {liveClassCounts['football goal']}
-            </span>
-            <span className="text-[11px] text-[#858585] mt-1 block">
-              Goalpost detection
-            </span>
-          </div>
-
-          <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-xl p-5 shadow-2xs">
-            <span className="text-xs text-[#858585] font-medium block">
-              Possession Carrier
-            </span>
-            <span
-              className="text-2xl font-black mt-1 flex items-center gap-2 text-[#059669]"
-              style={
-                possessionView?.carrier?.team_color_hex
-                  ? { color: possessionView.carrier.team_color_hex }
-                  : undefined
-              }
-            >
-              {possessionView?.carrier && possessionView.carrier.track_id != null
-                ? `${possessionView.carrier.team_label} #${possessionView.carrier.track_id}`
-                : possessionView?.status === 'in_transit'
-                ? 'Pass in Flight'
-                : liveClassCounts.player > 0
-                ? 'Active'
-                : 'Searching'}
-            </span>
-            <span className="text-[11px] text-[#858585] mt-1 block">
-              {possessionView
-                ? `${possessionView.totalLosses} lost • ${possessionView.totalPasses} same-team passes (${possessionView.source})`
-                : 'Nearest player to the ball'}
-            </span>
-          </div>
-        </div>
-      </div>
     </div>
   );
 };

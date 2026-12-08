@@ -86,7 +86,7 @@ export const TrainingPlansView: React.FC = () => {
     <div className="space-y-6 animate-in fade-in duration-200 text-[#242424]">
       <div>
         <h3 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
-          <Target className="w-6 h-6 text-[#2563EB]" /> Training Plans
+          <Target className="w-6 h-6 text-[#262626]" /> Training Plans
         </h3>
         <p className="text-xs sm:text-sm text-[#858585] mt-1">
           Enter a player name. Their match stats are analysed and a plan is written from the coaching
@@ -124,7 +124,7 @@ export const TrainingPlansView: React.FC = () => {
           <button
             type="submit"
             disabled={loading || !name.trim()}
-            className="px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-[#262626] hover:bg-[#171717] text-white cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
             {loading ? 'Analysing...' : 'Analyse and plan'}
@@ -200,7 +200,7 @@ export const TrainingPlansView: React.FC = () => {
                   </h4>
                   <p className="text-xs mt-1">{session.objective}</p>
                   <p className="text-xs text-[#858585] mt-1">Why: {session.evidence}</p>
-                  <p className="text-xs font-semibold text-[#1E3A8A] mt-1">Target: {session.target}</p>
+                  <p className="text-xs font-semibold text-[#242424] mt-1">Target: {session.target}</p>
                   <div className="grid gap-3 md:grid-cols-2 mt-3">
                     {session.drills.map((drill, j) => (
                       <div key={j} className="rounded-xl border border-[#E8E3D8] bg-[#FAF8F4] p-3 text-xs">

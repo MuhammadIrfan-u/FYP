@@ -4,20 +4,10 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import {
   PageId,
   MatchVideo,
-  PlayerStats,
-  MatchEvent,
-  TeamStats,
-  TrainingDrill,
-  ReportItem,
   TeamProfileSettings,
 } from '@/types/football';
 import {
   INITIAL_VIDEOS,
-  PLAYERS_DATA,
-  MATCH_EVENTS,
-  TEAM_ANALYTICS,
-  TRAINING_DRILLS,
-  REPORTS_DATA,
   DEFAULT_SETTINGS,
 } from '@/lib/mockData';
 import { useAuth } from '@/context/AuthContext';
@@ -31,14 +21,6 @@ import {
 
 // sessions.video_path for videos kept only on the local backend (not in Storage)
 const BACKEND_PATH_PREFIX = 'backend:';
-
-interface AIChatMessage {
-  id: string;
-  sender: 'user' | 'coach';
-  text: string;
-  time: string;
-  suggestions?: string[];
-}
 
 export interface BackgroundSessionOptions {
   /** Inference rate; lower it for long 4K full-field panoramas. */
@@ -57,7 +39,6 @@ interface FootballContextType {
   videos: MatchVideo[];
   activeVideo: MatchVideo;
   setActiveVideo: (video: MatchVideo) => void;
-  simulateUpload: (fileName: string, fileSize: string) => void;
   uploadFootballVideo: (
     file: File,
     title?: string
@@ -70,20 +51,8 @@ interface FootballContextType {
   isUploading: boolean;
   uploadProgress: number;
   refreshSessions: () => Promise<void>;
-  players: PlayerStats[];
-  selectedPlayer: PlayerStats;
-  setSelectedPlayer: (player: PlayerStats) => void;
-  events: MatchEvent[];
-  selectedEvent: MatchEvent | null;
-  setSelectedEvent: (event: MatchEvent | null) => void;
-  teamStats: TeamStats;
-  trainingDrills: TrainingDrill[];
-  reports: ReportItem[];
-  generateReport: (title: string, match: string, type: 'Match Report' | 'Player Report' | 'Team Performance') => void;
   settings: TeamProfileSettings;
   updateSettings: (newSettings: Partial<TeamProfileSettings>) => void;
-  aiChatMessages: AIChatMessage[];
-  sendAIChat: (message: string) => void;
   confidenceThreshold: number;
   setConfidenceThreshold: (val: number) => void;
   classConfidences: Record<string, number>;
@@ -101,14 +70,6 @@ interface FootballContextType {
     customClassConfs?: Record<string, number>,
     options?: BackgroundSessionOptions
   ) => Promise<BackgroundAnnotationJob | null>;
-  /** Session selected on the Passes page (set by "Detect Passes" on Upload). */
-  passesSessionId: string | null;
-  setPassesSessionId: (id: string | null) => void;
-  /** True right after "Detect Passes" is clicked: the Passes page starts a job if none exists. */
-  passesAutoStart: boolean;
-  setPassesAutoStart: (v: boolean) => void;
-  /** Starts a 5s chunked, passes-only job (no team classification). Throws on error. */
-  startPassDetectionJob: (video: MatchVideo) => Promise<BackgroundAnnotationJob>;
   activeVideoTab: 'overview' | 'tracking' | 'heatmap' | 'pass_network' | 'events' | 'raw';
   setActiveVideoTab: (tab: 'overview' | 'tracking' | 'heatmap' | 'pass_network' | 'events' | 'raw') => void;
   toastMessage: string | null;
@@ -206,13 +167,6 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
 
-  const [players] = useState<PlayerStats[]>(PLAYERS_DATA);
-  const [selectedPlayer, setSelectedPlayer] = useState<PlayerStats>(PLAYERS_DATA[0]);
-  const [events] = useState<MatchEvent[]>(MATCH_EVENTS);
-  const [selectedEvent, setSelectedEvent] = useState<MatchEvent | null>(null);
-  const [teamStats] = useState<TeamStats>(TEAM_ANALYTICS);
-  const [trainingDrills] = useState<TrainingDrill[]>(TRAINING_DRILLS);
-  const [reports, setReports] = useState<ReportItem[]>(REPORTS_DATA);
   const [settings, setSettings] = useState<TeamProfileSettings>(DEFAULT_SETTINGS);
   const [confidenceThreshold, setConfidenceThreshold] = useState<number>(0.25);
   const [classConfidences, setClassConfidences] = useState<Record<string, number>>({
@@ -230,8 +184,6 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [detectFouls, setDetectFouls] = useState<boolean>(true);
   const [activeBackgroundJob, setActiveBackgroundJob] = useState<BackgroundAnnotationJob | null>(null);
   const [analysisMode, setAnalysisMode] = useState<'live' | 'chunked'>('chunked');
-  const [passesSessionId, setPassesSessionId] = useState<string | null>(null);
-  const [passesAutoStart, setPassesAutoStart] = useState<boolean>(false);
 
   const updateClassConfidence = (cls: string, val: number) => {
     setClassConfidences((prev) => ({
@@ -242,20 +194,6 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [activeVideoTab, setActiveVideoTab] = useState<'overview' | 'tracking' | 'heatmap' | 'pass_network' | 'events' | 'raw'>('overview');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-
-  const [aiChatMessages, setAiChatMessages] = useState<AIChatMessage[]>([
-    {
-      id: 'msg-1',
-      sender: 'coach',
-      text: 'Good evening Coach. I analysed your latest fixture against Rapid Stars. We achieved 58% possession, but detected a 22% passing completion drop in the final 15 minutes. How can I assist you?',
-      time: '18:40',
-      suggestions: [
-        'Recommend passing drills for Ahmed Khan',
-        'Analyze right-wing underload',
-        'Show high-pressing stamina dropoff',
-      ],
-    },
-  ]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -674,151 +612,9 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return null;
   };
 
-  const startPassDetectionJob = async (video: MatchVideo): Promise<BackgroundAnnotationJob> => {
-    let videoUrl: string | undefined;
-    if (video.savedFilename) {
-      videoUrl = `http://127.0.0.1:8000/api/videos/${video.savedFilename}`;
-    } else if (video.videoPath) {
-      try {
-        const { data, error } = await supabase.storage
-          .from(STORAGE_BUCKET_NAME)
-          .createSignedUrl(video.videoPath, 3600);
-        if (!error && data?.signedUrl) videoUrl = data.signedUrl;
-      } catch (err) {
-        console.warn('Signed URL request exception:', err);
-      }
-    }
-    if (!videoUrl && video.videoUrl && !video.videoUrl.startsWith('blob:')) {
-      videoUrl = video.videoUrl;
-    }
-
-    const res = await startBackgroundAnnotation({
-      videoFilename: video.savedFilename || video.filename,
-      videoUrl,
-      chunkDuration: 5.0,
-      confidenceThreshold,
-      classConfidences,
-      burnBoxes: true,
-      inferFps: 10,
-      requireCalibration: false,
-      passesOnly: true,
-    });
-    return await getBackgroundJobStatus(res.job_id);
-  };
-
-  const simulateUpload = (fileName: string, fileSize: string) => {
-    const newId = `vid-${Date.now()}`;
-    const newVideo: MatchVideo = {
-      id: newId,
-      filename: fileName,
-      matchName: fileName.replace(/\.[^/.]+$/, '').replace(/_/g, ' '),
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-      duration: '45:00',
-      size: fileSize,
-      status: 'Uploading',
-      progress: 15,
-      thumbnail: '/match_tactical_frame.jpg',
-      detections: { players: 0, ball: 0, goals: 0, referee: 0 },
-      modelConfidence: 0,
-      metrics: { passes: 0, shots: 0, dribbles: 0, sprints: 0 },
-    };
-
-    setVideos((prev) => [newVideo, ...prev]);
-    showToast(`Video "${fileName}" uploaded! Running YOLO detection pipeline...`);
-
-    setTimeout(() => {
-      setVideos((prev) =>
-        prev.map((v) =>
-          v.id === newId ? { ...v, status: 'Processing', progress: 48 } : v
-        )
-      );
-    }, 2000);
-
-    setTimeout(() => {
-      setVideos((prev) =>
-        prev.map((v) =>
-          v.id === newId ? { ...v, status: 'Analysing', progress: 82 } : v
-        )
-      );
-    }, 4500);
-
-    setTimeout(() => {
-      setVideos((prev) =>
-        prev.map((v) =>
-          v.id === newId
-            ? {
-                ...v,
-                status: 'Completed',
-                progress: 100,
-                detections: { players: 22, ball: 1, goals: 2, referee: 1 },
-                modelConfidence: 94.6,
-                metrics: { passes: 312, shots: 16, dribbles: 24, sprints: 58 },
-              }
-            : v
-        )
-      );
-      showToast(`Analysis completed for "${fileName}"! Results ready to inspect.`);
-    }, 7000);
-  };
-
-  const generateReport = (title: string, match: string, type: 'Match Report' | 'Player Report' | 'Team Performance') => {
-    const newReport: ReportItem = {
-      id: `rep-${Date.now()}`,
-      title,
-      match,
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-      type,
-      status: 'Ready',
-      fileSize: '3.6 MB PDF',
-      summary: `Automated analytical report compiled from computer vision detections, team tactical positioning, and event telemetry.`,
-      keyMetrics: [
-        { label: 'Overall Efficiency', value: '88%' },
-        { label: 'Key Events Logged', value: '142' },
-        { label: 'YOLO Confidence', value: '94.2%' },
-        { label: 'Export Format', value: 'Standard PDF / CSV' },
-      ],
-    };
-    setReports((prev) => [newReport, ...prev]);
-    showToast(`Generated "${title}" successfully!`);
-  };
-
   const updateSettings = (newSettings: Partial<TeamProfileSettings>) => {
     setSettings((prev) => ({ ...prev, ...newSettings }));
     showToast('Settings saved successfully.');
-  };
-
-  const sendAIChat = (text: string) => {
-    const userMsg: AIChatMessage = {
-      id: `msg-${Date.now()}`,
-      sender: 'user',
-      text,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    setAiChatMessages((prev) => [...prev, userMsg]);
-
-    setTimeout(() => {
-      let botResponse = `I've analyzed the telemetry for that query. Based on our 342 passes and player positioning heatmap, the team maintains strong central control but needs quicker lateral switches.`;
-      const lower = text.toLowerCase();
-      if (lower.includes('ahmed') || lower.includes('passing')) {
-        botResponse = `Ahmed Khan completed 52/60 passes (86% accuracy) with 8.4 km covered. In the final third, his success rate dipped to 64%. I recommend the "Passing & Combination Play" drill (45 min) focusing on rapid one-touch wall passes.`;
-      } else if (lower.includes('finish') || lower.includes('shot')) {
-        botResponse = `Your squad recorded 14 shots with 7 on target (xG 2.14). Gabriel Ramos took 5 shots (4 on target) scoring 1 goal. To elevate finishing conversion, drill cutbacks from the left wing into the penalty arc.`;
-      } else if (lower.includes('defen') || lower.includes('press')) {
-        botResponse = `The high-press defensive structure yielded 42% pressing efficiency. Center-back Tariq Aziz recorded 14 clearances with 91% pass accuracy. Implementing the "5-second counter-press rule" will stop opposition counterattacks earlier.`;
-      } else if (lower.includes('stamina') || lower.includes('fitness') || lower.includes('speed')) {
-        botResponse = `Top sprint recorded was 33.2 km/h by Marcus Silva. However, sprint count dropped by 35% after the 75th minute. Adding the "Explosive Sprint & Stamina Endurance" routine will sustain late-match intensity.`;
-      }
-
-      const botMsg: AIChatMessage = {
-        id: `msg-${Date.now() + 1}`,
-        sender: 'coach',
-        text: botResponse,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        suggestions: ['Add drill to training plan', 'View player heatmap', 'Export tactical summary'],
-      };
-      setAiChatMessages((prev) => [...prev, botMsg]);
-    }, 700);
   };
 
   return (
@@ -829,7 +625,6 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         videos,
         activeVideo,
         setActiveVideo,
-        simulateUpload,
         uploadFootballVideo,
         deleteSession,
         playSession,
@@ -837,20 +632,8 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         isUploading,
         uploadProgress,
         refreshSessions: fetchUserSessions,
-        players,
-        selectedPlayer,
-        setSelectedPlayer,
-        events,
-        selectedEvent,
-        setSelectedEvent,
-        teamStats,
-        trainingDrills,
-        reports,
-        generateReport,
         settings,
         updateSettings,
-        aiChatMessages,
-        sendAIChat,
         confidenceThreshold,
         setConfidenceThreshold,
         classConfidences,
@@ -863,11 +646,6 @@ export const FootballProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         startBackgroundSession,
         detectFouls,
         setDetectFouls,
-        passesSessionId,
-        setPassesSessionId,
-        passesAutoStart,
-        setPassesAutoStart,
-        startPassDetectionJob,
         activeVideoTab,
         setActiveVideoTab,
         toastMessage,

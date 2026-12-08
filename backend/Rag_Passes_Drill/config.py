@@ -108,6 +108,37 @@ MAX_GAP_SEC = 2.0                # above this the first touch is costing time
 MAX_CONNECTION_SHARE_PCT = 50.0  # above this one pairing dominates the drill
 MIN_PLAYERS_INVOLVED = 3         # fewer than this is not a team passing pattern
 
+# ---- Drill coach: Training -> Drills -> Passing Drills (drill_coach.py) -----
+# Thresholds applied to the drill reports built by app/services/drill_jobs.py.
+# Coaching conventions, not measured constants - tune once drill footage is
+# labelled.
+#
+# 2-player and 3-player (triangle) drills: drill_report + rate_players.
+# Players 5-15 m apart passing along the ground: a pass roughly every 2 s
+# (~30/min) is a good rhythm.
+PASSING_MIN_PASSES = 4               # fewer passes than this: too little to judge
+PASSING_MIN_PASSES_PER_MIN = 20.0    # below this the drill is too slow
+PASSING_MAX_BREAKDOWN_RATE = 0.10    # breakdowns per pass above this: control issue
+PASSING_MAX_BALL_TRAVEL_SEC = 1.2    # above this passes are under-hit / bobbling
+PASSING_MAX_HOLD_SEC = 1.5           # above this players take too long to release
+PASSING_MIN_CONSISTENCY = 60         # rhythm score (0-100) below this is uneven
+PASSING_MIN_STABILITY = 50           # position stability (0-100) below this drifts
+PASSING_FATIGUE_DROP_PCT = -20.0     # second half this much slower than the first
+PASSING_FATIGUE_MIN_PASSES = 12      # ...judged only on drills with this many passes
+PASSING_PART_MIN = 7.0               # a player's rating part (0-10) below this is a weakness
+# Triangle only: every pass involves 2 of the 3 players, so a fair share for the
+# FAR player is ~67% of passes. Below this the triangle is played around them.
+TRIANGLE_MIN_FAR_INVOLVEMENT_PCT = 45.0
+
+# Wall drill (1 player): wall_report from drills/wall_drill.py. A round trip of
+# about 1 s and a one/two-touch control (~0.6 s) are the rating's "perfect" marks.
+WALL_MIN_REPS = 4                    # fewer reps than this: too little to judge
+WALL_MIN_SUCCESS_PCT = 80.0          # reps / (reps + misses) below this: accuracy issue
+WALL_MAX_RETURN_SEC = 2.0            # round trip above this: pass too soft
+WALL_MAX_HOLD_SEC = 1.2              # control before the next kick above this: slow touch
+WALL_MIN_REPS_PER_MIN = 15.0         # below this the drill is too slow
+WALL_MIN_CONSISTENCY = 60            # rhythm score (0-100) below this is uneven
+
 # One sentence needs nowhere near MAX_TOKENS. Capping the cue/feedback calls
 # keeps them fast (they sit inside a video job) and cheap.
 #

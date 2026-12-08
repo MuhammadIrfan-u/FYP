@@ -6,6 +6,7 @@ import { AlertTriangle, BrickWall, Download, Loader2, Play, UploadCloud } from '
 import type { DrillJob, WallDrillSummary, WallRep } from '@/types/football';
 import { getPassingDrillJob, startWallDrill, uploadVideoToYOLO } from '@/lib/yoloApi';
 import { DrillHowTo } from '@/components/common/DrillHowTo';
+import { CoachFeedbackPanel, CoachTimeline } from '@/components/common/DrillCoachFeedback';
 
 const card = 'bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl p-5 shadow-2xs';
 const label = 'text-[11px] font-semibold text-[#858585]';
@@ -35,6 +36,8 @@ const Stat: React.FC<{ name: string; value: React.ReactNode; hint?: string }> = 
 /** Wall passing drill: one player, ball to the wall and back. */
 export const WallDrillView: React.FC = () => {
   const fileRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [playTime, setPlayTime] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState<'idle' | 'uploading' | 'starting'>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +81,7 @@ export const WallDrillView: React.FC = () => {
     if (!file) return;
     setError(null);
     setJob(null);
+    setPlayTime(0);
     try {
       setBusy('uploading');
       const uploaded = await uploadVideoToYOLO(file);
@@ -164,7 +168,9 @@ export const WallDrillView: React.FC = () => {
               ? 'Uploading…'
               : busy === 'starting'
                 ? 'Starting…'
-                : jobActive
+                : jobActive && job?.stage === 'feedback'
+                  ? 'Writing coach feedback…'
+                  : jobActive
                   ? `Processing ${job?.progress != null ? `${job.progress.toFixed(0)}%` : '…'}`
                   : 'Count wall passes'}
           </button>
@@ -203,6 +209,10 @@ export const WallDrillView: React.FC = () => {
               <div className="text-2xl font-extrabold text-[#242424] mt-1">{sec(report?.return.avg_sec)}</div>
             </div>
           </div>
+
+          {job?.status === 'completed' && summary?.coach_feedback && (
+            <CoachFeedbackPanel feedback={summary.coach_feedback} />
+          )}
 
           {report && (
             <div className={`${card} space-y-5`}>
@@ -300,7 +310,28 @@ export const WallDrillView: React.FC = () => {
                   )}
                 </div>
               </div>
-              <video src={job.video_url} controls className="w-full rounded-xl bg-black" />
+              <video
+                ref={videoRef}
+                src={job.video_url}
+                controls
+                className="w-full rounded-xl bg-black"
+                onTimeUpdate={(e) => setPlayTime(e.currentTarget.currentTime)}
+                onSeeked={(e) => setPlayTime(e.currentTarget.currentTime)}
+              />
+              {job.status === 'completed' && !!summary?.coach_feedback?.timeline?.length && (
+                <CoachTimeline
+                  timeline={summary.coach_feedback.timeline}
+                  windowSec={summary.coach_feedback.window_sec ?? 5}
+                  playTime={playTime}
+                  unit="rep"
+                  onSeek={(sec) => {
+                    const v = videoRef.current;
+                    if (!v) return;
+                    v.currentTime = sec;
+                    void v.play().catch(() => undefined);
+                  }}
+                />
+              )}
             </div>
           )}
 

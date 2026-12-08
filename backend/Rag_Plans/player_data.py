@@ -1,9 +1,7 @@
-"""Players and their match stats: Supabase first, bundled demo seed if the tables are missing."""
-import json
+"""Players and their match stats, read from Supabase (no bundled demo data)."""
 import logging
 import os
 
-import plan_config as cfg
 
 logger = logging.getLogger(__name__)
 
@@ -32,15 +30,12 @@ def _from_supabase() -> list[dict]:
 
 
 def load_players() -> tuple[list[dict], str, str | None]:
-    """Return ``(players, source, warning)``; source is "supabase" or "local_demo_seed"."""
+    """Return ``(players, source, warning)``; source is "supabase" or "unavailable"."""
     try:
         return _from_supabase(), "supabase", None
     except Exception as exc:
         logger.warning("Supabase player data unavailable: %s", exc)
-        seed = json.loads(cfg.SEED_FILE.read_text(encoding="utf-8"))
-        return seed, "local_demo_seed", (
-            "Supabase player tables could not be read, so bundled demo data is shown. "
-            "Run backend/Rag_Plans/supabase_players.sql in the Supabase SQL Editor.")
+        return [], "unavailable", f"Player data could not be read from Supabase ({exc})."
 
 
 def find_player(name: str, players: list[dict]) -> dict:

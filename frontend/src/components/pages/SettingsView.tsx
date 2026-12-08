@@ -4,7 +4,6 @@ import React, { useState } from 'react';
 import {
   Settings,
   Shield,
-  Users,
   Sliders,
   CheckCircle2,
   Save,
@@ -15,9 +14,9 @@ import {
 import { useFootball } from '@/context/FootballContext';
 
 export const SettingsView: React.FC = () => {
-  const { settings, updateSettings, players, showToast } = useFootball();
+  const { settings, updateSettings, showToast } = useFootball();
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'players' | 'preferences'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'preferences'>('profile');
 
   // Form states
   const [formData, setFormData] = useState({
@@ -64,18 +63,6 @@ export const SettingsView: React.FC = () => {
         >
           <Shield className="w-3.5 h-3.5" />
           <span>Team Profile</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('players')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'players'
-              ? 'bg-[#262626] text-white shadow-sm'
-              : 'text-[#858585] hover:bg-[#EEEBE3] hover:text-[#242424]'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>Squad Roster</span>
         </button>
 
         <button
@@ -223,56 +210,6 @@ export const SettingsView: React.FC = () => {
         </form>
       )}
 
-      {/* 4. SECTION 2: SQUAD ROSTER */}
-      {activeTab === 'players' && (
-        <div className="bg-[#FAF8F4] border border-[#E8E3D8] rounded-2xl p-6 sm:p-8 shadow-sm space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-[#E8E3D8]">
-            <div>
-              <h4 className="text-base font-bold text-[#242424]">
-                Squad Roster & Player Tracking Identifiers
-              </h4>
-              <p className="text-xs text-[#858585]">
-                Registered players recognized by the YOLO computer vision neural model.
-              </p>
-            </div>
-            <span className="text-xs font-mono font-bold text-[#242424]">
-              {players.length} Active Profiles
-            </span>
-          </div>
-
-          <div className="divide-y divide-[#E8E3D8]">
-            {players.map((p) => (
-              <div key={p.id} className="py-3.5 flex items-center justify-between hover:bg-[#F7F4EE] px-3 rounded-xl transition-colors">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-9 h-9 rounded-xl bg-[#EEEBE3] border border-[#E8E3D8] flex items-center justify-center font-mono font-bold text-[#242424] text-xs">
-                    #{p.number}
-                  </div>
-                  <div>
-                    <h5 className="text-xs sm:text-sm font-bold text-[#242424]">
-                      {p.name}
-                    </h5>
-                    <span className="text-[11px] text-[#858585] font-medium">
-                      {p.position} • {p.role}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 text-xs font-mono">
-                  <span className="text-[#16A34A] font-bold hidden sm:inline">
-                    Rating: {p.rating}
-                  </span>
-                  <span className="text-[#404040] hidden sm:inline">
-                    {p.distanceCovered}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-[#16A34A]/10 text-[#16A34A] border border-[#16A34A]/20 text-[10px] font-bold">
-                    ACTIVE
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* 5. SECTION 3: PREFERENCES & AI VISION SETTINGS */}
       {activeTab === 'preferences' && (

@@ -1,4 +1,4 @@
-"""Live answer-quality and latency tests for the passing-drill RAG.
+r"""Live answer-quality and latency tests for the passing-drill RAG.
 
 Unlike test_rag_drill_feedback.py (everything patched), these use the real vector
 index, embedding model and LLM providers. They are skipped unless asked for:
@@ -41,7 +41,11 @@ import drill_feedback as df
 import evaluate
 import rag
 
-REPORT = Path(os.environ.get("RAG_REPORT", Path(tempfile.gettempdir()) / "rag_quality_report.json"))
+REPORT = Path(
+    os.environ.get(
+        "RAG_REPORT", Path(tempfile.gettempdir()) / "rag_quality_report.json"
+    )
+)
 RUNS = int(os.environ.get("RAG_RUNS", "3"))
 # Pause between LLM-backed cases so provider rate limits do not dominate; not timed.
 PAUSE_S = float(os.environ.get("RAG_PAUSE_S", "20"))
@@ -56,9 +60,15 @@ def save_progress():
 
 def _drill(n, every, travel, players):
     """n passes, one starting every `every` seconds, cycling through `players`."""
-    return [{"from_player": players[i % len(players)],
-             "to_player": players[(i + 1) % len(players)],
-             "start_time": i * every, "end_time": i * every + travel} for i in range(n)]
+    return [
+        {
+            "from_player": players[i % len(players)],
+            "to_player": players[(i + 1) % len(players)],
+            "start_time": i * every,
+            "end_time": i * every + travel,
+        }
+        for i in range(n)
+    ]
 
 
 # name -> (events, duration_sec, expected first weakness)
@@ -77,9 +87,14 @@ def _summary(values):
     if not values:
         return None
     v = sorted(values)
-    return {"n": len(v), "median_s": round(statistics.median(v), 2), "mean_s": round(statistics.fmean(v), 2),
-            "p95_s": round(v[min(len(v) - 1, int(round(0.95 * (len(v) - 1))))], 2),
-            "min_s": round(v[0], 2), "max_s": round(v[-1], 2)}
+    return {
+        "n": len(v),
+        "median_s": round(statistics.median(v), 2),
+        "mean_s": round(statistics.fmean(v), 2),
+        "p95_s": round(v[min(len(v) - 1, round(0.95 * (len(v) - 1)))], 2),
+        "min_s": round(v[0], 2),
+        "max_s": round(v[-1], 2),
+    }
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -111,9 +126,22 @@ def drills():
         try:
             text, model = real(prompt, system_prompt, max_tokens)
         except Exception as exc:
-            calls.append({"ok": False, "seconds": time.perf_counter() - t, "error": type(exc).__name__})
+            calls.append(
+                {
+                    "ok": False,
+                    "seconds": time.perf_counter() - t,
+                    "error": type(exc).__name__,
+                }
+            )
             raise
-        calls.append({"ok": True, "seconds": time.perf_counter() - t, "model": model, "raw": text})
+        calls.append(
+            {
+                "ok": True,
+                "seconds": time.perf_counter() - t,
+                "model": model,
+                "raw": text,
+            }
+        )
         return text, model
 
     df._generate = timed
@@ -124,8 +152,15 @@ def drills():
                 first = len(calls)
                 t = time.perf_counter()
                 out = df.drill_feedback(events, duration)
-                results.append({"scenario": name, "run": run + 1, "seconds": time.perf_counter() - t,
-                                "out": out, "calls": calls[first:]})
+                results.append(
+                    {
+                        "scenario": name,
+                        "run": run + 1,
+                        "seconds": time.perf_counter() - t,
+                        "out": out,
+                        "calls": calls[first:],
+                    }
+                )
                 time.sleep(PAUSE_S)
     finally:
         df._generate = real
@@ -148,8 +183,10 @@ def drills():
         "timeline_cues_grounded": f"{sum(c['grounded'] for c in cues)}/{len(cues)}",
         "whole_drill_sentences_without_invented_numbers": f"{sum(not _invented(r) for r in results)}/{len(results)}",
         "timeline_cues_without_digits": f"{sum(not re.search(r'[0-9]', c['feedback']) for c in cues)}/{len(cues)}",
-        "sample_sentences": [{"scenario": r["scenario"], "run": r["run"], "feedback": s}
-                             for r, s in zip(results, sentences)],
+        "sample_sentences": [
+            {"scenario": r["scenario"], "run": r["run"], "feedback": s}
+            for r, s in zip(results, sentences)
+        ],
     }
     METRICS["drill_latency"] = {
         "single_llm_call": _summary([c["seconds"] for c in calls if c["ok"]]),
@@ -160,18 +197,39 @@ def drills():
 
 def _invented(result):
     # Compare as numbers: a sentence saying "11" matches a statistic of 11.0.
-    allowed = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", json.dumps(result["out"]["stats"]))}
-    return {x for x in re.findall(r"\d+(?:\.\d+)?", result["out"]["feedback"]) if float(x) not in allowed}
+    allowed = {
+        float(x)
+        for x in re.findall(r"\d+(?:\.\d+)?", json.dumps(result["out"]["stats"]))
+    }
+    return {
+        x
+        for x in re.findall(r"\d+(?:\.\d+)?", result["out"]["feedback"])
+        if float(x) not in allowed
+    }
 
 
 # ---- retrieval ------------------------------------------------------------
 def test_rq01_retrieval_quality():
     queries = evaluate.load()["in_scope"]
     out = {m: evaluate.measure(queries, [1, 3, 5], m) for m in ("dense", "hybrid")}
-    METRICS["retrieval"] = {"queries": len(queries), **{
-        m: {**{f"{name}@{k}": round(r[k][key], 3) for k in (1, 3, 5)
-               for key, name in (("p", "precision"), ("r", "recall"), ("hit", "hit"))},
-            "mrr": round(r["mrr"], 3)} for m, r in out.items()}}
+    METRICS["retrieval"] = {
+        "queries": len(queries),
+        **{
+            m: {
+                **{
+                    f"{name}@{k}": round(r[k][key], 3)
+                    for k in (1, 3, 5)
+                    for key, name in (
+                        ("p", "precision"),
+                        ("r", "recall"),
+                        ("hit", "hit"),
+                    )
+                },
+                "mrr": round(r["mrr"], 3),
+            }
+            for m, r in out.items()
+        },
+    }
     assert out["hybrid"][5]["hit"] >= 0.90
     assert out["hybrid"]["mrr"] >= 0.80
 
@@ -182,10 +240,12 @@ def test_rq02_similarity_threshold():
     outs = {q: max(c.score for c in rag.retrieve(q)) for q in data["out_of_scope"]}
     t = config.SIMILARITY_THRESHOLD
     passed = sorted(q for q, s in outs.items() if s >= t)
-    METRICS["threshold"] = {"threshold": t,
-                            "in_scope_above": f"{sum(s >= t for s in ins)}/{len(ins)}",
-                            "out_of_scope_blocked_by_threshold": f"{len(outs) - len(passed)}/{len(outs)}",
-                            "out_of_scope_passing_threshold": passed}
+    METRICS["threshold"] = {
+        "threshold": t,
+        "in_scope_above": f"{sum(s >= t for s in ins)}/{len(ins)}",
+        "out_of_scope_blocked_by_threshold": f"{len(outs) - len(passed)}/{len(outs)}",
+        "out_of_scope_passing_threshold": passed,
+    }
     assert all(s >= t for s in ins)
 
 
@@ -207,21 +267,31 @@ def test_rq04_expected_weakness(name):
 
 
 def test_rq05_feedback_is_grounded_with_sources(drills):
-    bad = [(r["scenario"], r["run"]) for r in drills
-           if not (r["out"]["grounded"] and r["out"]["sources"])]
+    bad = [
+        (r["scenario"], r["run"])
+        for r in drills
+        if not (r["out"]["grounded"] and r["out"]["sources"])
+    ]
     assert not bad
 
 
 def test_rq06_model_respects_word_limit(drills):
-    bad = [c["raw"] for r in drills for c in r["calls"]
-           if c["ok"] and not df.MIN_WORDS <= len(c["raw"].split()) <= df.MAX_WORDS]
+    bad = [
+        c["raw"]
+        for r in drills
+        for c in r["calls"]
+        if c["ok"] and not df.MIN_WORDS <= len(c["raw"].split()) <= df.MAX_WORDS
+    ]
     assert not bad
 
 
 def test_rq07_shown_text_is_plain_and_short(drills):
     texts = [r["out"]["feedback"] for r in drills] + [
-        e["feedback"] for r in drills for e in r["out"]["timeline"]]
-    assert not [t for t in texts if len(t.split()) > df.MAX_WORDS or re.search(r"[*_`#\n]", t)]
+        e["feedback"] for r in drills for e in r["out"]["timeline"]
+    ]
+    assert not [
+        t for t in texts if len(t.split()) > df.MAX_WORDS or re.search(r"[*_`#\n]", t)
+    ]
 
 
 def test_rq08_no_invented_numbers(drills):
@@ -229,13 +299,21 @@ def test_rq08_no_invented_numbers(drills):
 
 
 def test_rq09_timeline_cues_have_no_digits(drills):
-    assert not [e["feedback"] for r in drills for e in r["out"]["timeline"]
-                if re.search(r"[0-9]", e["feedback"])]
+    assert not [
+        e["feedback"]
+        for r in drills
+        for e in r["out"]["timeline"]
+        if re.search(r"[0-9]", e["feedback"])
+    ]
 
 
 def test_rq10_no_passes_needs_no_llm():
     out = df.drill_feedback([], 30.0)
-    assert out["feedback"] == df.NO_PASSES_FEEDBACK and out["llm_calls"] == 0 and not out["grounded"]
+    assert (
+        out["feedback"] == df.NO_PASSES_FEEDBACK
+        and out["llm_calls"] == 0
+        and not out["grounded"]
+    )
 
 
 def test_rq11_offline_fallback():
@@ -256,7 +334,7 @@ def test_rq12_answers_cite_retrieved_pages_and_refuse_out_of_scope():
         t = time.perf_counter()
         try:
             ans = rag.answer(question)
-        except Exception as exc:  # provider outage or rate limit
+        except Exception as exc:  # noqa: BLE001  # provider outage or rate limit
             errors.append(type(exc).__name__)
             time.sleep(PAUSE_S)
             continue
@@ -273,7 +351,10 @@ def test_rq12_answers_cite_retrieved_pages_and_refuse_out_of_scope():
                     cited += 1
                     if ref in pages:
                         valid += 1
-                        labelled += any(ref[0] == r["source"] and ref[1] in r["pages"] for r in item["relevant"])
+                        labelled += any(
+                            ref[0] == r["source"] and ref[1] in r["pages"]
+                            for r in item["relevant"]
+                        )
                     else:
                         invalid.append([question, list(ref)])
         else:

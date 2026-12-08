@@ -15,6 +15,7 @@ import {
 import type { DrillJob, DrillReport } from '@/types/football';
 import { getPassingDrillJob, startPassingDrill, uploadVideoToYOLO } from '@/lib/yoloApi';
 import { DrillHowTo } from '@/components/common/DrillHowTo';
+import { CoachFeedbackPanel, CoachTimeline } from '@/components/common/DrillCoachFeedback';
 
 const DIRECTIONS: Record<2 | 3, string[]> = {
   2: ['LEFT -> RIGHT', 'RIGHT -> LEFT'],
@@ -268,6 +269,8 @@ const DrillReportPanel: React.FC<{
 export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
   const isTriangle = players === 3;
   const fileRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [playTime, setPlayTime] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState<'idle' | 'uploading' | 'starting'>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -317,6 +320,7 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
     if (!file) return;
     setError(null);
     setJob(null);
+    setPlayTime(0);
     try {
       setBusy('uploading');
       const uploaded = await uploadVideoToYOLO(file);
@@ -434,7 +438,9 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
               ? 'Uploading…'
               : busy === 'starting'
                 ? 'Starting…'
-                : jobActive
+                : jobActive && job?.stage === 'feedback'
+                  ? 'Writing coach feedback…'
+                  : jobActive
                   ? `Processing ${job?.progress != null ? `${job.progress.toFixed(0)}%` : '…'}`
                   : 'Count passes'}
           </button>
@@ -484,6 +490,10 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
             </div>
           </div>
 
+          {job?.status === 'completed' && job.summary?.coach_feedback && (
+            <CoachFeedbackPanel feedback={job.summary.coach_feedback} />
+          )}
+
           {job?.summary?.report && <DrillReportPanel report={job.summary.report} heatmaps={job.heatmap_urls} />}
 
           {job?.video_url && (
@@ -503,7 +513,27 @@ export const PassingDrillView: React.FC<{ players: 2 | 3 }> = ({ players }) => {
                   )}
                 </div>
               </div>
-              <video src={job.video_url} controls className="w-full rounded-xl bg-black" />
+              <video
+                ref={videoRef}
+                src={job.video_url}
+                controls
+                className="w-full rounded-xl bg-black"
+                onTimeUpdate={(e) => setPlayTime(e.currentTarget.currentTime)}
+                onSeeked={(e) => setPlayTime(e.currentTarget.currentTime)}
+              />
+              {job.status === 'completed' && !!job.summary?.coach_feedback?.timeline?.length && (
+                <CoachTimeline
+                  timeline={job.summary.coach_feedback.timeline}
+                  windowSec={job.summary.coach_feedback.window_sec ?? 5}
+                  playTime={playTime}
+                  onSeek={(sec) => {
+                    const v = videoRef.current;
+                    if (!v) return;
+                    v.currentTime = sec;
+                    void v.play().catch(() => undefined);
+                  }}
+                />
+              )}
             </div>
           )}
 

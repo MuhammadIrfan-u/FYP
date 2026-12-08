@@ -6,10 +6,7 @@ import {
   UploadCloud,
   Cpu,
   Clapperboard,
-  Activity,
-  Share2,
   Target,
-  FileText,
   Settings,
   X,
   Sparkles,
@@ -29,21 +26,18 @@ export const MobileDrawer: React.FC = () => {
 
   if (!mobileMenuOpen) return null;
 
-  const navItems: Array<{ id: PageId; label: string; icon: React.ElementType; badge?: string }> = [
+  const navItems: Array<{ id: PageId; label: string; icon: React.ElementType }> = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'upload', label: 'Upload Video', icon: UploadCloud },
-    { id: 'analysis', label: 'Video Analysis', icon: Cpu, badge: 'YOLO' },
-    { id: 'passes', label: 'Passes', icon: Share2 },
-    { id: 'training_plans', label: 'Training Plans', icon: Target, badge: 'RAG' },
-    { id: 'sync_training', label: 'Sync Training Videos', icon: Clapperboard, badge: 'NEW' },
-    { id: 'events', label: 'Match Events', icon: Activity },
-    { id: 'reports', label: 'Reports', icon: FileText },
+    { id: 'analysis', label: 'Video Analysis', icon: Cpu },
+    { id: 'training_plans', label: 'Training Plans', icon: Target },
+    { id: 'sync_training', label: 'Sync Training Videos', icon: Clapperboard },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
   const sections: Array<{ title: string; items: typeof navItems }> = [
-    { title: 'Main Navigation', items: navItems },
-    // Drills: each group's menu page, then its drills.
+    { title: 'Main Navigation', items: navItems.slice(0, 3) },
+    // Drills (4th place): each group's menu page, then its drills.
     ...(['passing', 'cone'] as const).map((g) => ({
       title: DRILL_GROUPS[g].title,
       items: [
@@ -52,10 +46,10 @@ export const MobileDrawer: React.FC = () => {
           id: d.page,
           label: d.title,
           icon: d.icon,
-          badge: d.badge,
         })),
       ],
     })),
+    { title: 'More', items: navItems.slice(3) },
   ];
 
   const handleNav = (id: PageId) => {
@@ -121,11 +115,6 @@ export const MobileDrawer: React.FC = () => {
                     <Icon className="w-4 h-4" />
                     <span>{item.label}</span>
                   </div>
-                  {item.badge && (
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#EEEBE3] text-[#404040] border border-[#D9D3C5]">
-                      {item.badge}
-                    </span>
-                  )}
                 </button>
               );
             })}

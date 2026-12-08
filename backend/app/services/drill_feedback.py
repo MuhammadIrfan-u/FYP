@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,53 @@ def generate_drill_feedback(
     except Exception:
         logger.exception("Passes-drill feedback (RAG + Gemini) failed")
         return None
+
+
+def generate_drill_coach_feedback(summary: dict[str, Any]) -> dict[str, Any] | None:
+    """Coaching feedback for a finished passing drill, or ``None``.
+
+    Training -> Drills -> Passing Drills: 2-Player Passing, 3-Player Triangle and
+    Wall Passing. ``summary`` is the dict ``process_drill_video`` or
+    ``process_wall_video`` returns (``drill_summary.json``); the drill is
+    recognised from it.
+    """
+    try:
+        if str(RAG_DIR) not in sys.path:
+            sys.path.insert(0, str(RAG_DIR))
+        from drill_coach import drill_coach_feedback
+
+        return drill_coach_feedback(summary)
+    except Exception:
+        logger.exception("Passing-drill coach feedback (RAG) failed")
+        return None
+
+
+_warm_started = False
+
+
+def warm_up_drill_coach() -> None:
+    """Load the RAG models in the background (once per process).
+
+    The first retrieval costs ~40 s (embedding model + vector index). Started
+    when a passing drill is submitted, it overlaps with the video analysis so
+    the feedback step itself only pays for the LLM calls.
+    """
+    global _warm_started
+    if _warm_started:
+        return
+    _warm_started = True
+
+    def run() -> None:
+        try:
+            if str(RAG_DIR) not in sys.path:
+                sys.path.insert(0, str(RAG_DIR))
+            from drill_coach import warm_up
+
+            warm_up()
+        except Exception:
+            logger.exception("Passing-drill coach warm-up failed")
+
+    threading.Thread(target=run, name="rag-warm-up", daemon=True).start()
 
 
 def create_feedback_session() -> Any | None:

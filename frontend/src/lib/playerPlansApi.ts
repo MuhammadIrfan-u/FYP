@@ -6,7 +6,7 @@ export interface PlayerListItem {
 }
 
 export interface PlayerList {
-  data_source: 'supabase' | 'local_demo_seed';
+  data_source: 'supabase' | 'unavailable';
   warning: string | null;
   players: PlayerListItem[];
 }

@@ -5,7 +5,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 KNOWLEDGE_DIR = ROOT / "knowledge_base"
 CHROMA_DIR = ROOT / "chroma_db"
-SEED_FILE = ROOT / "data" / "players_seed.json"
 COLLECTION = "training_plans"
 
 # PDF parsing, chunking, BM25 and the LLM provider chain are shared with the
